@@ -105,7 +105,7 @@ paths, messages both ways, avatar commits followed by White Noise, and revoke.
 
 ## MDK 0.15+ members (Android app, current White Noise)
 
-The Android app runs MDK through MarmotKit (0.16.0, `android/tools/marmotkit/fetch.sh`).
+The Android app runs MDK through MarmotKit (0.22.0, `android/tools/marmotkit/fetch.sh`).
 Since MDK 0.15 every MDK KeyPackage and leaf advertises
 `marmot.group.account-devices.v1` (**0x800d**), a component with no data. marmot-ts
 accepts such a member: the kind-30443 `app_components` tag lists 0x800d exactly as the
@@ -128,7 +128,7 @@ records no deliberate removal and re-adds nothing.
 
 Both the app and the coordinator run `@internet-privacy/marmot-ts`, vendored pre-built
 in `packages/vendor/marmot-ts` (with its ts-mls fork bundled inside) from
-`jooray/marmot-ts` branch `nostrautica-vendor-master-8040bfa`, which is unreleased
+`jooray/marmot-ts` branch `nostrautica-vendor-master-b795617`, which is unreleased
 upstream master `8040bfa` (v0.9.0 + KeyPackage publish acks and Welcome recovery) plus two
 fixes upstream does not have yet (#94 KeyPackage tag checks, and `connectAll` retrying a
 group whose connect failed). `packages/vendor/README.md` has the pin, the

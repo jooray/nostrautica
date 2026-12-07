@@ -66,8 +66,8 @@ ac34e9152507fa232858eb2f1fae887b22945c29a584e9e9ac184d6fc04901ab  packages/vendo
 2c9d9db114ba688c98ef59d27f281b169b48fa9bc8b0add2a2def5a66d3139b9  packages/vendor/marmot-ts/lib/client/key-package-errors.js
 e5827ea05cb33e6de210247ac07678fa2c67794a6cf28307b67b378879ec5549  packages/vendor/marmot-ts/lib/client/key-package-events.d.ts
 523d24e77d29f096d715f5eb996f24ca073d58c80acdf9cd1c611fc41f6fd60b  packages/vendor/marmot-ts/lib/client/key-package-events.js
-a8fa24ea40170cd9d9017ab72ec6b3f02fb4846d89bf5f8df5aae5fb79088c1b  packages/vendor/marmot-ts/lib/client/key-package-manager.d.ts
-7367e192843da10b7d0fcccf81bc4168edd305330655dbc8b53acb65f6ff3deb  packages/vendor/marmot-ts/lib/client/key-package-manager.js
+91a75d474c54959b053192c15ccbd8726c763d1f7890a4f58907357f533d0ad2  packages/vendor/marmot-ts/lib/client/key-package-manager.d.ts
+a87fa1e17ec6f3c0b134db344428b50399d60731e0c04cf0793d0d2e909487af  packages/vendor/marmot-ts/lib/client/key-package-manager.js
 871c0b3ac37a397708dded2a616e0af25fedf945a0664fde5299e2f653992de7  packages/vendor/marmot-ts/lib/client/key-package-publisher.d.ts
 32c74550f4ae95698f9980c4fbe582a4a7d2a6a8b339a776f4f809eb952473cd  packages/vendor/marmot-ts/lib/client/key-package-publisher.js
 efc1fc83f013577c2e6ad8fd14caa42b7def42fb64a365ebd5bac96d3f302f18  packages/vendor/marmot-ts/lib/client/key-package-store.d.ts
@@ -532,4 +532,4 @@ b06b36b7720d998cdf5b8668547be4d4d4b9e0a94511b828a1330cf3b5e61d66  packages/vendo
 66540e50b5e6d9f871caa33c47821c6be5e0d917b662845fbda9289ef38ba931  packages/vendor/marmot-ts/lib/vendor/ts-mls/welcome.js
 aa8d85fc17e01bd59fdd9f1e3e4f927eb7992cd090b26adc0f64c3aec85f51dd  packages/vendor/marmot-ts/lib/vendor/ts-mls/wireformat.d.ts
 4fab957d8adc6b1b7df68a84d0b0a6dbae4336c15d42f4569a39253abf1e517a  packages/vendor/marmot-ts/lib/vendor/ts-mls/wireformat.js
-6d5bbd657ff4e5a68c866482beb3a815b1bd9abbcadb548cd420938efeb35c3b  packages/vendor/marmot-ts/package.json
+c70520e7d9a7390887f13f3ac26414d2afcbab0a4f3a4ca4bdc3df3aee4411ed  packages/vendor/marmot-ts/package.json

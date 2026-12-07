@@ -161,6 +161,7 @@
       "footer.spec": "Technical specification",
       "footer.rights": "Free and open source, MIT licensed.",
       "footer.source": "Source on GitHub",
+      "footer.support": "Support the project",
       "footer.made": "Built on Nostr. No accounts to create, no permission required.",
 
       "a11y.toggle_theme_to_dark": "Switch to dark mode",
@@ -321,6 +322,7 @@
       "footer.spec": "Technická špecifikácia",
       "footer.rights": "Slobodný a otvorený softvér, licencia MIT.",
       "footer.source": "Zdrojový kód na GitHube",
+      "footer.support": "Podporiť projekt",
       "footer.made": "Postavené na Nostri. Žiadne účty na zakladanie, netreba dovolenie.",
 
       "a11y.toggle_theme_to_dark": "Prepnúť na tmavý režim",
@@ -481,6 +483,7 @@
       "footer.spec": "Technická specifikace",
       "footer.rights": "Svobodný a otevřený software, licence MIT.",
       "footer.source": "Zdrojový kód na GitHubu",
+      "footer.support": "Podpořit projekt",
       "footer.made": "Postaveno na Nostru. Žádné účty k zakládání, není třeba svolení.",
 
       "a11y.toggle_theme_to_dark": "Přepnout na tmavý režim",
@@ -640,6 +643,7 @@
       "footer.spec": "Technische Spezifikation",
       "footer.rights": "Frei und quelloffen, MIT-lizenziert.",
       "footer.source": "Quellcode auf GitHub",
+      "footer.support": "Projekt unterstützen",
       "footer.made": "Gebaut auf Nostr. Keine Konten anzulegen, keine Erlaubnis nötig.",
 
       "a11y.toggle_theme_to_dark": "Zum dunklen Modus wechseln",
@@ -799,6 +803,7 @@
       "footer.spec": "Especificación técnica",
       "footer.rights": "Libre y de código abierto, con licencia MIT.",
       "footer.source": "Código fuente en GitHub",
+      "footer.support": "Apoyar el proyecto",
       "footer.made": "Construido sobre Nostr. Sin cuentas que crear, sin necesidad de permiso.",
 
       "a11y.toggle_theme_to_dark": "Cambiar a modo oscuro",

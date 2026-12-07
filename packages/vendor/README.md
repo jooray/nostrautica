@@ -11,10 +11,10 @@ See `docs/MARMOT-GROUP-CHAT.md`, "Library: vendored marmot-ts and the 0x8009 fla
 
 - **`marmot-ts/`** — `@internet-privacy/marmot-ts`, built from
   [`jooray/marmot-ts`](https://github.com/jooray/marmot-ts) branch
-  **`nostrautica-vendor-master-8040bfa`**: upstream `marmot-protocol/marmot-ts` plus the
+  **`nostrautica-vendor-master-b795617`**: upstream `marmot-protocol/marmot-ts` plus the
   fixes we need that upstream does not have yet. The exact commit (and the bundled ts-mls
   commit) is recorded in `marmot-ts/package.json` under `"vendoredFrom"` — that field, not
-  this README, is the pin. At the time of writing: `d24be28` = unreleased upstream
+  this README, is the pin. At the time of writing: `00e7ab7` = unreleased upstream
   **master `8040bfa`** (v0.9.0 + 7 commits; owner decision to take it before a release) +
   the same two fixes as the 0.9.0 pin (cherry-picked without conflicts, plus a commit
   moving their CHANGELOG lines under "Unreleased"):
@@ -108,7 +108,7 @@ Pure TypeScript (no WASM). All *other* dependencies (`@noble/*`, `@hpke/*`, `@sc
 ## Re-vendoring (one command)
 
 ```sh
-node scripts/vendor-marmot.mjs                          # jooray/marmot-ts@nostrautica-vendor-master-8040bfa
+node scripts/vendor-marmot.mjs                          # jooray/marmot-ts@nostrautica-vendor-master-b795617
 node scripts/vendor-marmot.mjs --ref <branch|tag|sha>
 node scripts/vendor-marmot.mjs --repo <url> --ref <ref>
 node scripts/vendor-marmot.mjs --src <clean local checkout>
