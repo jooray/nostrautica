@@ -4,6 +4,7 @@ import { contramapBufferEncoders } from "./codec/tlsEncoder.js";
 import { varLenDataDecoder, varLenDataEncoder } from "./codec/variableLength.js";
 import { contentTypeEncoder, contentTypeDecoder } from "./contentType.js";
 import { expandWithLabel } from "./crypto/kdf.js";
+import { toLeafIndex } from "./treemath.js";
 import { numberToEnum } from "./util/enumHelpers.js";
 /** @public */
 export const senderTypes = {
@@ -48,7 +49,7 @@ export const senderDecoder = flatMapDecoder(senderTypeDecoder, (senderType) => {
     }
 });
 export function getSenderLeafNodeIndex(sender) {
-    return sender.senderType === senderTypes.member ? sender.leafIndex : undefined;
+    return sender.senderType === senderTypes.member ? toLeafIndex(sender.leafIndex) : undefined;
 }
 export const reuseGuardEncoder = (g) => [
     4,
@@ -58,6 +59,8 @@ export const reuseGuardEncoder = (g) => [
     },
 ];
 export const reuseGuardDecoder = (b, offset) => {
+    if (offset + 4 > b.length)
+        return undefined;
     return [b.subarray(offset, offset + 4), 4];
 };
 export const senderDataEncoder = contramapBufferEncoders([uint32Encoder, uint32Encoder, reuseGuardEncoder], (s) => [s.leafIndex, s.generation, s.reuseGuard]);

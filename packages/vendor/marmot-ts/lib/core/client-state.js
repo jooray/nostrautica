@@ -1,6 +1,7 @@
 /** @module @category Core - Client State */
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { clientStateDecoder, clientStateEncoder, ciphersuites, decode, getAppDataDictionary, nodeTypes, encode, } from "../vendor/ts-mls/index.js";
+import { clientStateDecoder, clientStateEncoder, ciphersuites, getAppDataDictionary, nodeTypes, encode, } from "../vendor/ts-mls/index.js";
+import { convertLegacyClientState, LEGACY_NONCE_LENGTH, legacySuiteParams, } from "./legacy-client-state.js";
 import { AGENT_TEXT_STREAM_QUIC_COMPONENT, AGENT_TEXT_STREAM_QUIC_COMPONENT_ID, APP_COMPONENTS_COMPONENT_ID, GROUP_ADMIN_POLICY_COMPONENT, GROUP_ADMIN_POLICY_COMPONENT_ID, GROUP_AVATAR_URL_COMPONENT, GROUP_AVATAR_URL_COMPONENT_ID, GROUP_BLOSSOM_IMAGE_COMPONENT, GROUP_BLOSSOM_IMAGE_COMPONENT_ID, GROUP_ENCRYPTED_MEDIA_COMPONENT, GROUP_ENCRYPTED_MEDIA_COMPONENT_ID, GROUP_MESSAGE_RETENTION_COMPONENT, GROUP_MESSAGE_RETENTION_COMPONENT_ID, GROUP_LIFECYCLE_COMPONENT, GROUP_LIFECYCLE_COMPONENT_ID, GROUP_PROFILE_COMPONENT, GROUP_PROFILE_COMPONENT_ID, NOSTR_ROUTING_COMPONENT, NOSTR_ROUTING_COMPONENT_ID, decodeAdminPolicyV1, decodeAgentTextStreamQuicPolicyV1, decodeComponentsList, decodeEncryptedMediaPolicyV2, decodeGroupAvatarUrlV1, decodeGroupBlossomImage, decodeGroupProfileV1, decodeMessageRetentionV1, decodeGroupLifecycleV1, decodeNostrRoutingV1, getAdminPolicy, getComponentData, getEncryptedMediaPolicy, getGroupAvatarUrl, getGroupProfile, getMessageRetention, getGroupLifecycle, getNostrRouting, } from "./components/index.js";
 import { getGroupImageSource } from "./group-image.js";
 import { getGroupMemberPubkeys } from "./group-members.js";
@@ -17,6 +18,10 @@ const COMPONENT_NAMES = new Map([
     [GROUP_ENCRYPTED_MEDIA_COMPONENT_ID, GROUP_ENCRYPTED_MEDIA_COMPONENT],
     [GROUP_LIFECYCLE_COMPONENT_ID, GROUP_LIFECYCLE_COMPONENT],
 ]);
+/** The registered name of a Marmot app component id, or `undefined` when unknown. */
+export function appComponentName(componentId) {
+    return COMPONENT_NAMES.get(componentId);
+}
 const CIPHERSUITE_NAMES = new Map(Object.entries(ciphersuites).map(([name, id]) => [id, name]));
 function componentIdHex(id) {
     return `0x${id.toString(16).padStart(4, "0")}`;
@@ -217,17 +222,61 @@ export function getMemberCount(clientState) {
 export function serializeClientState(state) {
     return encode(clientStateEncoder, state);
 }
-/** Deserializes stored ClientState bytes (ts-mls TLS decoding). */
-export function deserializeClientState(stored) {
+/** Decodes ClientState bytes, returning how many bytes were consumed. */
+function decodeClientState(bytes) {
     try {
-        const decoded = decode(clientStateDecoder, stored);
-        if (!decoded)
-            throw new Error("Failed to deserialize ClientState: clientStateDecoder returned null");
-        return decoded;
+        const decoded = clientStateDecoder(bytes, 0);
+        return decoded
+            ? { state: decoded[0], consumed: decoded[1] }
+            : { consumed: 0 };
     }
     catch (error) {
-        if (error instanceof Error)
-            throw new Error(`Failed to deserialize ClientState: ${error.message}`);
-        throw new Error("Failed to deserialize ClientState: Unknown error");
+        return { consumed: 0, error };
     }
+}
+/** Whether every retained message key and nonce has its ciphersuite's length. */
+function hasValidRetainedKeys(state) {
+    const params = legacySuiteParams(state.groupContext.cipherSuite);
+    if (!params)
+        return true;
+    const trees = [
+        state.secretTree,
+        ...[...state.historicalReceiverData.values()].map((d) => d.secretTree),
+    ];
+    for (const tree of trees)
+        for (const node of Object.values(tree.leafNodes))
+            for (const ratchet of [node.handshake, node.application])
+                for (const { key, nonce } of Object.values(ratchet.unusedGenerations))
+                    if (key.length !== params.keyLength ||
+                        nonce.length !== LEGACY_NONCE_LENGTH)
+                        return false;
+    return true;
+}
+/**
+ * Deserializes stored ClientState bytes (ts-mls TLS decoding).
+ *
+ * Also reads states written by marmot-ts 0.8 and 0.9 (ts-mls 2.0.0-rc.14),
+ * which stored retained out-of-order message keys in an older layout (see
+ * `legacy-client-state.ts`).
+ */
+export function deserializeClientState(stored) {
+    const current = decodeClientState(stored);
+    if (current.state &&
+        current.consumed === stored.length &&
+        hasValidRetainedKeys(current.state))
+        return current.state;
+    const converted = convertLegacyClientState(stored);
+    if (converted) {
+        const legacy = decodeClientState(converted);
+        if (legacy.state && legacy.consumed === converted.length)
+            return legacy.state;
+    }
+    if (current.state)
+        return current.state;
+    const error = current.error;
+    if (error instanceof Error)
+        throw new Error(`Failed to deserialize ClientState: ${error.message}`);
+    if (error === undefined)
+        throw new Error("Failed to deserialize ClientState: clientStateDecoder returned null");
+    throw new Error("Failed to deserialize ClientState: Unknown error");
 }

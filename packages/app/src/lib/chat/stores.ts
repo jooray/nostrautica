@@ -1,31 +1,38 @@
 /**
- * Marmot MLS state persistence (MARMOT-GROUP-CHAT §5, Phase 2).
+ * Marmot MLS state persistence (MARMOT-GROUP-CHAT §5).
  *
- * marmot-ts persists all client state through `GenericKeyValueStore<T>`
- * (getItem/setItem/removeItem/clear/keys). No production browser adapter ships
- * (in-memory + demo-only), so this is our IndexedDB implementation
- * (`UPSTREAM U1`: contribute a browser adapter to marmot-ts `/extra`).
+ * marmot-ts v0.10 persists all client state (groups, key packages, invites,
+ * history, fork tree, replay protection) through a typed {@link MarmotDatabase}.
+ * In production we use marmot-ts's built-in `indexedDBDatabase` (prefixed per
+ * chat identity); in tests we use `memoryDatabase()`.
  *
- * Design notes:
- *  - **Storage-agnostic core.** All namespacing/prefix logic lives in
- *    `namespacedStore`, driven by a tiny {@link MarmotKvBackend}. The production
- *    backend is IndexedDB ({@link IndexedDbKvBackend}); tests drive the identical
- *    logic through {@link InMemoryKvBackend}, so the namespacing contract is
- *    verified without a headless-browser IndexedDB shim.
- *  - **Per-identity namespacing (§5).** Every logical store is keyed under the
- *    active chat-identity pubkey, so a device that logs into two accounts (each
- *    with its own chat identity) never cross-contaminates MLS state. `clear()`
- *    only clears the calling store's namespace, never the whole DB.
- *  - **Values are structured-clone-able.** marmot's state (`SerializedClientState`,
- *    `StoredKeyPackage`, `StoredInviteEntry`) and the rewind tree (`Uint8Array`)
- *    all survive IndexedDB structured clone directly — no manual (de)serialization.
- *    This IndexedDB material is the same secret class and the same accepted risk as
- *    the existing `local-sk` keystore (SPECIFICATION.md §14).
+ * We also keep the legacy `MarmotKvBackend` (`nostrautica-marmot` IndexedDB)
+ * for two things:
+ *  - app-owned metadata (`event-groups` coordinate → nostr_group_id bindings,
+ *    `profile-published` fingerprints);
+ *  - one-time `migrateV09Database()` migration of existing v0.9 browser state
+ *    into the v0.10 `MarmotDatabase` on first open.
  */
-import type { GenericKeyValueStore } from "@internet-privacy/marmot-ts/utils";
+import {
+  memoryDatabase,
+  type MarmotDatabase,
+  type StoredKeyPackage,
+} from "@internet-privacy/marmot-ts/client";
 import type { SerializedClientState } from "@internet-privacy/marmot-ts/core";
-import type { StoredKeyPackage, StoredInviteEntry } from "@internet-privacy/marmot-ts/client";
-import { makeKeyValueRumorHistoryFactory } from "@internet-privacy/marmot-ts/extra";
+import { indexedDBDatabase } from "@internet-privacy/marmot-ts/databases/indexeddb";
+import {
+  migrateV09Database,
+  type LegacyInviteEntry,
+} from "@internet-privacy/marmot-ts/databases/migrate-v0.9";
+
+/** Legacy v0.9 key-value store shape (used for app metadata and v0.9 migration). */
+export interface LegacyKeyValueStore<T> {
+  getItem(key: string): Promise<T | null>;
+  setItem(key: string, value: T): Promise<T>;
+  removeItem(key: string): Promise<void>;
+  clear(): Promise<void>;
+  keys(): Promise<string[]>;
+}
 
 /** Unit-separator between identity, namespace, and the user key (never in a hex/base64 key). */
 const SEP = "\x1f";
@@ -35,22 +42,21 @@ export function identityPrefix(identity: string): string {
   return `${identity}${SEP}`;
 }
 
-/** The four logical stores a `MarmotClient` needs (§5), namespaced per identity. */
+/** The logical namespaces stored in `nostrautica-marmot` KV, namespaced per identity. */
 export const MARMOT_NAMESPACES = {
+  // Legacy v0.9 marmot-ts stores (migrated once to v0.10 MarmotDatabase).
   groupState: "group-state",
   keyPackage: "key-package",
   invites: "invites",
   rewind: "rewind",
-  // Durable group lifecycle (disband) records, ingest evidence and the realized-
-  // removal marker. Without them marmot-ts keeps these in memory and forgets them
-  // on every reload.
   lifecycle: "lifecycle",
   ingestState: "ingest-state",
   removedMarker: "removed-marker",
-  // Decrypted-message history is further sub-namespaced per group (`history:<id>`).
   history: "history",
   // Event-coordinate → nostr_group_id binding (APPK-3 event scoping), one per event.
   eventGroups: "event-groups",
+  // One-time v0.9 → v0.10 migration marker.
+  v10Meta: "v10-meta",
 } as const;
 
 /**
@@ -69,15 +75,14 @@ export interface MarmotKvBackend {
 }
 
 /**
- * Wrap a backend as a marmot `GenericKeyValueStore<T>` scoped to
- * `<identity>␟<namespace>␟`. Keys the caller sees are un-prefixed; the prefix is
- * applied/stripped here.
+ * Wrap a backend as a key-value store scoped to `<identity>␟<namespace>␟`.
+ * Keys the caller sees are un-prefixed; the prefix is applied/stripped here.
  */
 export function namespacedStore<T>(
   backend: MarmotKvBackend,
   identity: string,
   namespace: string,
-): GenericKeyValueStore<T> {
+): LegacyKeyValueStore<T> {
   const prefix = `${identity}${SEP}${namespace}${SEP}`;
   return {
     async getItem(key: string): Promise<T | null> {
@@ -102,15 +107,15 @@ export function namespacedStore<T>(
   };
 }
 
-/** The bundle of typed stores a `MarmotClient` is constructed with (§2 integration surface). */
+/** The legacy v0.9 stores + app-owned `eventGroupStore` for one chat identity. */
 export interface MarmotStores {
-  groupStateStore: GenericKeyValueStore<SerializedClientState>;
-  keyPackageStore: GenericKeyValueStore<StoredKeyPackage>;
-  inviteStore: GenericKeyValueStore<StoredInviteEntry>;
-  rewindStore: GenericKeyValueStore<Uint8Array>;
-  lifecycleStore: GenericKeyValueStore<Uint8Array>;
-  ingestStateStore: GenericKeyValueStore<Uint8Array>;
-  removedMarkerStore: GenericKeyValueStore<boolean>;
+  groupStateStore: LegacyKeyValueStore<SerializedClientState>;
+  keyPackageStore: LegacyKeyValueStore<StoredKeyPackage>;
+  inviteStore: LegacyKeyValueStore<LegacyInviteEntry>;
+  rewindStore: LegacyKeyValueStore<Uint8Array>;
+  lifecycleStore: LegacyKeyValueStore<Uint8Array>;
+  ingestStateStore: LegacyKeyValueStore<Uint8Array>;
+  removedMarkerStore: LegacyKeyValueStore<boolean>;
   /**
    * Event-coordinate → nostr_group_id (hex) bindings recorded at join time
    * (audit APPK-3). MLS group state is namespaced per IDENTITY, not per event,
@@ -118,10 +123,10 @@ export interface MarmotStores {
    * joined groups — and `loadAll()[0]` could route a message to the wrong
    * event's room. Written only for coordinator-verified joins (audit APPK-2).
    */
-  eventGroupStore: GenericKeyValueStore<string>;
+  eventGroupStore: LegacyKeyValueStore<string>;
 }
 
-/** Build the four typed marmot stores for one chat identity over a backend. */
+/** Build the legacy v0.9 + app metadata stores for one chat identity over a backend. */
 export function makeMarmotStores(backend: MarmotKvBackend, identity: string): MarmotStores {
   return {
     groupStateStore: namespacedStore(backend, identity, MARMOT_NAMESPACES.groupState),
@@ -135,19 +140,93 @@ export function makeMarmotStores(backend: MarmotKvBackend, identity: string): Ma
   };
 }
 
+/** Per-backend in-memory MarmotDatabase cache so test runs sharing an InMemoryKvBackend share DB state. */
+const memoryDatabasesByBackend = new WeakMap<MarmotKvBackend, Map<string, MarmotDatabase>>();
+
 /**
- * Delete every stored key of one MLS group for one chat identity — state, rewind
- * tree, lifecycle/ingest evidence, removal marker and decrypted history — without
- * loading it. The fallback for state the library cannot load any more (a format
- * written by an older generation); `groups.destroy()` needs a loadable group.
- * Per-group keys are the group id hex or start with it.
+ * Open the v0.10 {@link MarmotDatabase} for one chat identity. Production uses
+ * `indexedDBDatabase`; tests (non-IndexedDB backends) use a per-identity
+ * `memoryDatabase()`. Also returns a one-time `migrateFromV09()` helper that
+ * copies any legacy v0.9 IndexedDB state before the client opens groups.
+ */
+export function openMarmotDatabase(
+  backend: MarmotKvBackend,
+  identity: string,
+): { database: MarmotDatabase; migrateFromV09: () => Promise<void> } {
+  let database: MarmotDatabase;
+  if (backend instanceof IndexedDbKvBackend && typeof indexedDB !== "undefined") {
+    database = indexedDBDatabase({ prefix: `nostrautica-marmot:${identity}` });
+  } else {
+    let byId = memoryDatabasesByBackend.get(backend);
+    if (!byId) {
+      byId = new Map();
+      memoryDatabasesByBackend.set(backend, byId);
+    }
+    database = byId.get(identity) ?? memoryDatabase();
+    byId.set(identity, database);
+  }
+
+  const migrateFromV09 = async (): Promise<void> => {
+    const meta = namespacedStore<string>(backend, identity, MARMOT_NAMESPACES.v10Meta);
+    if ((await meta.getItem("v09-migrated")) === "1") return;
+    const legacy = makeMarmotStores(backend, identity);
+    const hasLegacy =
+      (await legacy.groupStateStore.keys()).length > 0 ||
+      (await legacy.keyPackageStore.keys()).length > 0 ||
+      (await legacy.inviteStore.keys()).length > 0;
+    if (!hasLegacy) {
+      await meta.setItem("v09-migrated", "1");
+      return;
+    }
+    const report = await migrateV09Database(
+      {
+        groupStateStore: legacy.groupStateStore,
+        keyPackageStore: legacy.keyPackageStore,
+        inviteStore: legacy.inviteStore,
+        rewindStore: legacy.rewindStore,
+        lifecycleStore: legacy.lifecycleStore,
+        ingestStateStore: legacy.ingestStateStore,
+        removedMarkerStore: legacy.removedMarkerStore,
+        messages: async function* (groupId: string) {
+          const hist = namespacedStore<Parameters<typeof Object.assign>[0]>(
+            backend,
+            identity,
+            `${MARMOT_NAMESPACES.history}:${groupId.toLowerCase()}`,
+          );
+          for (const key of await hist.keys()) {
+            const rumor = await hist.getItem(key);
+            if (rumor) yield rumor as never;
+          }
+        },
+      },
+      database,
+    );
+    const failed = report.groups.filter((g) => g.status === "failed");
+    if (failed.length === 0) {
+      await meta.setItem("v09-migrated", "1");
+    }
+  };
+
+  return { database, migrateFromV09 };
+}
+
+/**
+ * Delete every stored key of one MLS group for one chat identity — v0.10 group
+ * database (when passed) plus any legacy v0.9 KV keys — without loading it.
  */
 export async function purgeGroupLocalState(
   backend: MarmotKvBackend,
   identity: string,
   mlsGroupIdHex: string,
+  database?: MarmotDatabase,
 ): Promise<void> {
   const id = mlsGroupIdHex.toLowerCase();
+  if (database) {
+    await database.groups.drop(id).catch(() => undefined);
+    await database.account
+      .transaction((tx) => tx.groups.delete(id))
+      .catch(() => undefined);
+  }
   for (const ns of [
     MARMOT_NAMESPACES.groupState,
     MARMOT_NAMESPACES.rewind,
@@ -159,28 +238,6 @@ export async function purgeGroupLocalState(
     for (const full of await backend.keysWithPrefix(prefix + id)) await backend.del(full);
   }
   await backend.clearPrefix(`${identity}${SEP}${MARMOT_NAMESPACES.history}:${id}${SEP}`);
-}
-
-/** Lowercase hex of a byte array (for the per-group history namespace). */
-function toHex(bytes: Uint8Array): string {
-  let out = "";
-  for (const b of bytes) out += b.toString(16).padStart(2, "0");
-  return out;
-}
-
-/**
- * A durable decrypted-message history factory for the MarmotClient (§5 message
- * persistence). marmot auto-saves every application message it ingests OR sends
- * into `group.history`; backing that with IndexedDB (one namespace per group,
- * under this chat identity) is what makes past + while-offline messages survive a
- * navigation/reload — without it, `messages` lived only in the page's memory and
- * every chat re-open started blank. Each rumor is keyed by its own id, so relay
- * backfill re-ingesting the same message overwrites in place instead of dup'ing.
- */
-export function makeMarmotHistoryFactory(backend: MarmotKvBackend, identity: string) {
-  return makeKeyValueRumorHistoryFactory((groupId) =>
-    namespacedStore(backend, identity, `${MARMOT_NAMESPACES.history}:${toHex(groupId)}`),
-  );
 }
 
 // ── In-memory backend (tests + the marmot in-memory parity path) ──────────────
@@ -217,16 +274,6 @@ function clone<T>(v: T): T {
 const DB_NAME = "nostrautica-marmot";
 const STORE = "kv";
 
-/**
- * ONE connection for the whole tab, opened lazily and reused.
- *
- * This used to be a fresh `indexedDB.open` per operation, with a `close()` in a
- * `finally`. Opening is not free — it is a round trip to the storage thread — and
- * marmot drives one operation per MLS state read/write, so the logout wipe
- * (`clearPrefix` over every namespace, after a `keysWithPrefix` scan) paid for an
- * open per key. Holding one connection also gives us somewhere to put the
- * `versionchange` handler below, which per-operation connections cannot have.
- */
 let connection: Promise<IDBDatabase> | undefined;
 
 function openDb(): Promise<IDBDatabase> {
@@ -236,28 +283,16 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
     };
-    // `blocked` fires when ANOTHER tab holds an open connection at an older
-    // version and won't let this upgrade through. Without a handler the promise
-    // simply never settles and every chat operation hangs forever with no error —
-    // the browser's own console warning is the only sign. Reject instead: the
-    // caller's catch surfaces it, and the next call re-opens (the other tab's
-    // `versionchange` handler below closes it, so a retry succeeds).
     req.onblocked = () => {
       connection = undefined;
       reject(new Error("marmot IndexedDB upgrade blocked by another tab"));
     };
     req.onsuccess = () => {
       const db = req.result;
-      // Another tab is upgrading: close so it can proceed, and drop the cached
-      // connection so the next operation re-opens at the new version. Keeping it
-      // open is what makes the OTHER tab's `blocked` fire.
       db.onversionchange = () => {
         connection = undefined;
         db.close();
       };
-      // A connection can also be closed out from under us (storage eviction,
-      // devtools "clear site data"). Forget it so we re-open rather than throwing
-      // InvalidStateError on every subsequent transaction.
       db.onclose = () => {
         connection = undefined;
       };
@@ -271,25 +306,8 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 /** IndexedDB {@link MarmotKvBackend}: one keyed object store; prefix scans use a
- *  bounded key range (`[prefix, prefix+￿)`) rather than a full-store scan. */
+ *  bounded key range (`[prefix, prefix+)`) rather than a full-store scan. */
 export class IndexedDbKvBackend implements MarmotKvBackend {
-  /**
-   * Run one request and resolve only once its TRANSACTION has committed.
-   *
-   * The previous version resolved on `req.onsuccess` and never looked at the
-   * transaction. A request succeeding means the value was staged, not durable:
-   * IndexedDB delivers a commit-time failure — disk pressure, some quota paths, a
-   * `QuotaExceededError` raised while flushing — to the TRANSACTION as `abort`,
-   * long after every request in it reported success. So `setItem` resolved, marmot
-   * recorded the new MLS epoch as persisted, and it was not. The next load restores
-   * the previous epoch and every message from the missing one is undecryptable —
-   * which looks exactly like the eviction bug the rejoin path exists to fix, except
-   * rejoining doesn't help because the write will fail the same way next time.
-   *
-   * `oncomplete` is the only event that means "committed". Reads go through the
-   * same path deliberately: it costs one extra event turn, and a read that resolves
-   * from an aborted transaction is a value that was never really there.
-   */
   private async tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const db = await openDb();
     return new Promise<T>((resolve, reject) => {
@@ -300,9 +318,6 @@ export class IndexedDbKvBackend implements MarmotKvBackend {
       req.onsuccess = () => {
         result = req.result;
       };
-      // Record it, but do NOT settle here: a request error that goes unprevented
-      // aborts the transaction, and `onabort` below is the authoritative signal.
-      // Settling early would let a rejected caller race a still-live transaction.
       req.onerror = () => {
         failed ??= req.error ?? new Error("marmot IndexedDB request failed");
       };
@@ -327,20 +342,18 @@ export class IndexedDbKvBackend implements MarmotKvBackend {
     await this.tx("readwrite", (s) => s.delete(fullKey));
   }
   async keysWithPrefix(prefix: string): Promise<string[]> {
-    const range = IDBKeyRange.bound(prefix, prefix + "￿", false, true);
+    const range = IDBKeyRange.bound(prefix, prefix + "\uffff", false, true);
     const keys = await this.tx<IDBValidKey[]>("readonly", (s) => s.getAllKeys(range));
     return keys.map((k) => String(k));
   }
   async clearPrefix(prefix: string): Promise<void> {
-    const range = IDBKeyRange.bound(prefix, prefix + "￿", false, true);
+    const range = IDBKeyRange.bound(prefix, prefix + "\uffff", false, true);
     await this.tx("readwrite", (s) => s.delete(range));
   }
 }
 
 /**
- * Drop the cached IndexedDB connection (tests only). The connection is
- * module-level by design — one per tab — which means a test that wants a fresh
- * `indexedDB.open` needs a way to say so.
+ * Drop the cached IndexedDB connection (tests only).
  */
 export function __resetMarmotIdbConnectionForTests(): void {
   connection = undefined;
@@ -358,7 +371,7 @@ export function __setMarmotKvBackendForTests(b: MarmotKvBackend | null): void {
   sharedBackend = b ?? undefined;
 }
 
-/** Convenience: the four production stores for a chat identity, IndexedDB-backed. */
+/** Convenience: the legacy + metadata stores for a chat identity, IndexedDB-backed. */
 export function openMarmotStores(identity: string): MarmotStores {
   return makeMarmotStores(marmotKvBackend(), identity);
 }

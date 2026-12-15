@@ -3,7 +3,10 @@ import { IncomingMessageAction, IncomingMessageCallback } from "./incomingMessag
 import { MlsFramedMessage } from "./message.js";
 import { PrivateMessage } from "./privateMessage.js";
 import { PublicMessage } from "./publicMessage.js";
+import { Sender } from "./sender.js";
 import type { MlsContext } from "./mlsContext.js";
+import { KeyPackage } from "./keyPackage.js";
+import { ProposalAdd } from "./proposal.js";
 /** @public */
 export type ProcessMessageResult = {
     kind: "newState";
@@ -11,13 +14,14 @@ export type ProcessMessageResult = {
     actionTaken: IncomingMessageAction;
     consumed: Uint8Array[];
     aad: Uint8Array;
+    senderLeafIndex: number | undefined;
 } | {
     kind: "applicationMessage";
     message: Uint8Array;
     newState: ClientState;
     consumed: Uint8Array[];
     aad: Uint8Array;
-    senderLeafIndex: number | undefined;
+    senderLeafIndex: number;
 };
 /**
  * Process private message and apply proposal or commit and return the updated ClientState or return an application message
@@ -36,6 +40,7 @@ export interface NewStateWithActionTaken {
     actionTaken: IncomingMessageAction;
     consumed: Uint8Array[];
     aad: Uint8Array;
+    sender: Sender;
 }
 /** @public */
 export declare function processPublicMessage(params: {
@@ -51,3 +56,9 @@ export declare function processMessage(params: {
     message: MlsFramedMessage;
     callback?: IncomingMessageCallback;
 }): Promise<ProcessMessageResult>;
+/** @public */
+export declare function processKeyPackage(params: {
+    context: MlsContext;
+    state: ClientState;
+    keyPackage: KeyPackage;
+}): Promise<ProposalAdd>;

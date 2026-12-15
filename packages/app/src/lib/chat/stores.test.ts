@@ -7,7 +7,8 @@ import {
   MARMOT_NAMESPACES,
   __resetMarmotIdbConnectionForTests,
 } from "./stores.js";
-import type { StoredKeyPackage, StoredInviteEntry } from "@internet-privacy/marmot-ts/client";
+import type { StoredKeyPackage } from "@internet-privacy/marmot-ts/client";
+import type { LegacyInviteEntry } from "@internet-privacy/marmot-ts/databases/migrate-v0.9";
 
 const idA = "a".repeat(64);
 const idB = "b".repeat(64);
@@ -83,7 +84,7 @@ describe("makeMarmotStores", () => {
     await stores.groupStateStore.setItem("g", new Uint8Array([1])); // SerializedClientState = Uint8Array
     await stores.keyPackageStore.setItem("kp", { slot: "d1" } as unknown as StoredKeyPackage);
     await stores.rewindStore.setItem("r", new Uint8Array([1]));
-    await stores.inviteStore.setItem("i", { id: "x" } as unknown as StoredInviteEntry);
+    await stores.inviteStore.setItem("i", { id: "x" } as unknown as LegacyInviteEntry);
     expect(await stores.groupStateStore.keys()).toEqual(["g"]);
     expect(await stores.keyPackageStore.keys()).toEqual(["kp"]);
     expect(await stores.rewindStore.keys()).toEqual(["r"]);

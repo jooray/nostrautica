@@ -5,6 +5,7 @@ import { varLenDataDecoder, varLenTypeDecoder, varLenDataEncoder, varLenTypeEnco
 import { expandWithLabel } from "./crypto/kdf.js";
 import { extensionEncoder, groupContextExtensionDecoder } from "./extension.js";
 import { protocolVersionDecoder, protocolVersionEncoder } from "./protocolVersion.js";
+/** @public */
 export const groupContextEncoder = contramapBufferEncoders([
     protocolVersionEncoder,
     uint16Encoder,

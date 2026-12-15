@@ -28,6 +28,7 @@ function level(nodeIndex) {
 export function isLeaf(nodeIndex) {
     return nodeIndex % 2 == 0;
 }
+/** @public */
 export function leafToNodeIndex(leafIndex) {
     return toNodeIndex(leafIndex * 2);
 }
@@ -71,6 +72,8 @@ export function sibling(x, leafWidth) {
     return x < p ? right(p) : left(p);
 }
 export function directPath(nodeIndex, leafWidth) {
+    if (nodeIndex < 0 || nodeIndex >= nodeWidth(leafWidth))
+        throw new InternalError("node index out of bounds");
     const r = root(leafWidth);
     if (nodeIndex === r)
         return [];

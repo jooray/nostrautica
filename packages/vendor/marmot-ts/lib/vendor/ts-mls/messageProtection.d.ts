@@ -30,6 +30,7 @@ interface UnprotectResult {
     content: AuthenticatedContent;
     tree: SecretTree;
     consumed: Uint8Array[];
+    senderLeafIndex: number;
 }
 export declare function unprotectPrivateMessage(senderDataSecret: Uint8Array, msg: PrivateMessage, secretTree: SecretTree, ratchetTree: RatchetTree, groupContext: GroupContext, config: KeyRetentionConfig, cs: CiphersuiteImpl, overrideSignatureKey?: Uint8Array): Promise<UnprotectResult>;
 export {};

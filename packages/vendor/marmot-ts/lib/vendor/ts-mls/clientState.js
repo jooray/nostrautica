@@ -1,37 +1,32 @@
 import { makeProposalRef } from "./authenticatedContent.js";
-import { extensionsEqual, extensionsSupportedByCapabilities, } from "./extension.js";
+import { extensionsEqual, extensionsSupportedByCapabilities, findExtension, isExternalSendersExtension, isRequiredCapabilitiesExtension, } from "./extension.js";
 import { createConfirmationTag } from "./framedContent.js";
 import { groupContextDecoder, groupContextEncoder } from "./groupContext.js";
-import { ratchetTreeFromExtension, verifyGroupInfoConfirmationTag, verifyGroupInfoSignature } from "./groupInfo.js";
-import { makeKeyPackageRef, verifyKeyPackage } from "./keyPackage.js";
+import { ratchetTreeFromExtension, verifyGroupInfoConfirmationTag, verifyGroupInfoSignature, } from "./groupInfo.js";
+import { makeKeyPackageRef } from "./keyPackage.js";
 import { keyScheduleDecoder, deriveKeySchedule, initializeKeySchedule, keyScheduleEncoder, } from "./keySchedule.js";
 import { pskIdEncoder, pskTypes, resumptionPSKUsages } from "./presharedkey.js";
-import { ratchetTreeDecoder, findBlankLeafNodeIndexOrExtend, findLeafIndex, ratchetTreeEncoder, updateLeafNodeMutable, addLeafNodeMutable, removeLeafNodeMutable, } from "./ratchetTree.js";
+import { ratchetTreeDecoder, findBlankLeafNodeIndexOrExtend, findLeafIndex, ratchetTreeEncoder, addLeafNodeMutable, removeLeafNodeMutable, updateLeafNodeMutable, } from "./ratchetTree.js";
 import { appendSecretTreeValues, createSecretTree, secretTreeDecoder, secretTreeEncoder, } from "./secretTree.js";
 import { createConfirmedHash, createInterimHash } from "./transcriptHash.js";
 import { treeHashRoot } from "./treeHash.js";
-import { directPath, isLeaf, leafToNodeIndex, leafWidth, nodeToLeafIndex, toLeafIndex, toNodeIndex, } from "./treemath.js";
+import { leafToNodeIndex, leafWidth, nodeToLeafIndex, toLeafIndex } from "./treemath.js";
 import { wireformats } from "./wireformat.js";
 import { proposalOrRefTypes } from "./proposalOrRefType.js";
 import { isAppDataUpdateProposal, isDefaultProposal, isSelfRemoveProposal, } from "./proposal.js";
-import { applyAppDataUpdates, appDataUpdateProposalType } from "./appDataUpdate.js";
-import { appDataDictionaryExtensionType } from "./appDataDictionary.js";
 import { defaultProposalTypes } from "./defaultProposalType.js";
-import { defaultExtensionTypes } from "./defaultExtensionType.js";
+import { applyAppDataUpdates, appDataUpdateProposalType } from "./appDataUpdate.js";
 import { pathToRoot } from "./pathSecrets.js";
 import { privateKeyPathDecoder, mergePrivateKeyPaths, privateKeyPathEncoder, toPrivateKeyPath, } from "./privateKeyPath.js";
 import { addUnappliedProposal, unappliedProposalsEncoder, unappliedProposalsDecoder, } from "./unappliedProposals.js";
-import { accumulatePskSecret } from "./pskIndex.js";
+import { accumulatePskSecret, validatePskId } from "./pskIndex.js";
 import { getSenderLeafNodeIndex } from "./sender.js";
 import { addToMap } from "./util/addToMap.js";
 import { bytesToBase64, zeroOutUint8Array } from "./util/byteArray.js";
 import { constantTimeEqual } from "./util/constantTimeCompare.js";
-import { CryptoVerificationError, CodecError, InternalError, UsageError, ValidationError, } from "./mlsError.js";
-import { verifyLeafNodeSignature, verifyLeafNodeSignatureKeyPackage, } from "./leafNode.js";
-import { leafNodeSources } from "./leafNodeSource.js";
+import { CryptoVerificationError, CodecError, InternalError, UsageError, ValidationError, AuthenticationError, } from "./mlsError.js";
 import { nodeTypes } from "./nodeType.js";
 import { protocolVersions } from "./protocolVersion.js";
-import { verifyParentHashes } from "./parentHash.js";
 import { firstCommonAncestor } from "./updatePath.js";
 import { decryptGroupInfo, decryptGroupSecrets } from "./welcome.js";
 import { resolveClientConfig } from "./clientConfig.js";
@@ -42,6 +37,11 @@ import { groupActiveStateDecoder, groupActiveStateEncoder } from "./groupActiveS
 import { epochReceiverDataDecoder, epochReceiverDataEncoder } from "./epochReceiverData.js";
 import { mapDecoders } from "./codec/tlsDecoder.js";
 import { deriveSecret } from "./crypto/kdf.js";
+import { throwIfDefined, validateReinit, validateRatchetTree, validateExternalSenders, validateAppDataUpdateProposals, } from "./validation.js";
+import { defaultExtensionTypes } from "./defaultExtensionType.js";
+import { validateProposalsExtractAuthIndices, authenticateCredentials, validateProposalsAgainstFullTree, } from "./validationTreeContext.js";
+import { supportsNonDefaultProposalType } from "./validationStructural.js";
+import { getLeafNode } from "./getLeafNodeAt.js";
 /** @public */
 export const publicGroupStateEncoder = contramapBufferEncoders([groupContextEncoder, ratchetTreeEncoder], (state) => [state.groupContext, state.ratchetTree]);
 const treeHashCacheEncoder = varLenTypeEncoder(optionalEncoder(varLenDataEncoder));
@@ -111,6 +111,10 @@ export function getOwnLeafNode(state) {
     return leaf.leaf;
 }
 /** @public */
+export function getLeafNodeAt(state, leafIndex) {
+    return getLeafNode(state.ratchetTree, toLeafIndex(leafIndex));
+}
+/** @public */
 export function getOwnSignatureKeyPair(state) {
     return {
         signKey: state.signaturePrivateKey,
@@ -141,436 +145,310 @@ export function checkCanSendHandshakeMessages(state) {
     else if (state.groupActiveState.kind === "removedFromGroup")
         throw new UsageError("Cannot send messages after being removed from group");
 }
-const emptyProposals = {
-    [defaultProposalTypes.add]: [],
-    [defaultProposalTypes.update]: [],
-    [defaultProposalTypes.remove]: [],
-    [defaultProposalTypes.psk]: [],
-    [defaultProposalTypes.reinit]: [],
-    [defaultProposalTypes.external_init]: [],
-    [defaultProposalTypes.group_context_extensions]: [],
-};
-function flattenExtensions(groupContextExtensions) {
-    return groupContextExtensions[0]?.proposal.groupContextExtensions.extensions;
-}
-async function validateProposals(p, committerLeafIndex, groupContext, config, authService, tree) {
-    const containsUpdateByCommitter = p[defaultProposalTypes.update].some((o) => o.senderLeafIndex !== undefined && o.senderLeafIndex === committerLeafIndex);
-    if (containsUpdateByCommitter)
-        return new ValidationError("Commit cannot contain an update proposal sent by committer");
-    const containsRemoveOfCommitter = p[defaultProposalTypes.remove].some((o) => o.proposal.remove.removed === committerLeafIndex);
-    if (containsRemoveOfCommitter)
-        return new ValidationError("Commit cannot contain a remove proposal removing committer");
-    const multipleUpdateRemoveForSameLeaf = p[defaultProposalTypes.update].some(({ senderLeafIndex: a }, indexA) => p[defaultProposalTypes.update].some(({ senderLeafIndex: b }, indexB) => a === b && indexA !== indexB) ||
-        p[defaultProposalTypes.remove].some((r) => r.proposal.remove.removed === a)) ||
-        p[defaultProposalTypes.remove].some((a, indexA) => p[defaultProposalTypes.remove].some((b, indexB) => b.proposal.remove.removed === a.proposal.remove.removed && indexA !== indexB) ||
-            p[defaultProposalTypes.update].some(({ senderLeafIndex }) => a.proposal.remove.removed === senderLeafIndex));
-    if (multipleUpdateRemoveForSameLeaf)
-        return new ValidationError("Commit cannot contain multiple update and/or remove proposals that apply to the same leaf");
-    const multipleAddsContainSameKeypackage = p[defaultProposalTypes.add].some(({ proposal: a }, indexA) => p[defaultProposalTypes.add].some(({ proposal: b }, indexB) => config.compareKeyPackages(a.add.keyPackage, b.add.keyPackage) && indexA !== indexB));
-    if (multipleAddsContainSameKeypackage)
-        return new ValidationError("Commit cannot contain multiple Add proposals that contain KeyPackages that represent the same client");
-    // checks if there is an Add proposal with a KeyPackage that matches a client already in the group
-    // unless there is a Remove proposal in the list removing the matching client from the group.
-    const addsContainExistingKeypackage = p[defaultProposalTypes.add].some(({ proposal }) => tree.some((node, nodeIndex) => node !== undefined &&
-        node.nodeType === nodeTypes.leaf &&
-        config.compareKeyPackageToLeafNode(proposal.add.keyPackage, node.leaf) &&
-        p[defaultProposalTypes.remove].every((r) => r.proposal.remove.removed !== nodeToLeafIndex(toNodeIndex(nodeIndex)))));
-    if (addsContainExistingKeypackage)
-        return new ValidationError("Commit cannot contain an Add proposal for someone already in the group");
-    const everyLeafSupportsGroupExtensions = p[defaultProposalTypes.add].every(({ proposal }) => extensionsSupportedByCapabilities(groupContext.extensions, proposal.add.keyPackage.leafNode.capabilities));
-    if (!everyLeafSupportsGroupExtensions)
-        return new ValidationError("Added leaf node that doesn't support extension in GroupContext");
-    const multiplePskWithSamePskId = p[defaultProposalTypes.psk].some((a, indexA) => p[defaultProposalTypes.psk].some((b, indexB) => constantTimeEqual(encode(pskIdEncoder, a.proposal.psk.preSharedKeyId), encode(pskIdEncoder, b.proposal.psk.preSharedKeyId)) && indexA !== indexB));
-    if (multiplePskWithSamePskId)
-        return new ValidationError("Commit cannot contain PreSharedKey proposals that reference the same PreSharedKeyID");
-    const multipleGroupContextExtensions = p[defaultProposalTypes.group_context_extensions].length > 1;
-    if (multipleGroupContextExtensions)
-        return new ValidationError("Commit cannot contain multiple GroupContextExtensions proposals");
-    const allExtensions = flattenExtensions(p[defaultProposalTypes.group_context_extensions]) ?? [];
-    const requiredCapabilities = allExtensions.find((e) => e.extensionType === defaultExtensionTypes.required_capabilities);
-    if (requiredCapabilities !== undefined) {
-        const caps = requiredCapabilities.extensionData;
-        const everyLeafSupportsCapabilities = tree
-            .filter((n) => n !== undefined && n.nodeType === nodeTypes.leaf)
-            .every((l) => capabiltiesAreSupported(caps, l.leaf.capabilities));
-        if (!everyLeafSupportsCapabilities)
-            return new ValidationError("Not all members support required capabilities");
-        const allAdditionsSupportCapabilities = p[defaultProposalTypes.add].every((a) => capabiltiesAreSupported(caps, a.proposal.add.keyPackage.leafNode.capabilities));
-        if (!allAdditionsSupportCapabilities)
-            return new ValidationError("Commit contains add proposals of member without required capabilities");
-    }
-    return await validateExternalSenders(allExtensions, authService);
-}
-async function validateExternalSenders(extensions, authService) {
-    const externalSenders = extensions.find((e) => e.extensionType === defaultExtensionTypes.external_senders);
-    if (externalSenders) {
-        for (const externalSender of externalSenders.extensionData) {
-            const validCredential = await authService.validateCredential(externalSender.credential, externalSender.signaturePublicKey);
-            if (!validCredential)
-                return new ValidationError("Could not validate external credential");
-        }
-    }
-}
-function capabiltiesAreSupported(caps, cs) {
-    return (caps.credentialTypes.every((c) => cs.credentials.includes(c)) &&
-        caps.extensionTypes.every((e) => cs.extensions.includes(e)) &&
-        caps.proposalTypes.every((p) => cs.proposals.includes(p)));
-}
-export async function validateRatchetTree(tree, groupContext, config, authService, treeHash, cs, mutableTreeHashCache) {
-    const cache = mutableTreeHashCache ?? [];
-    const hpkeKeys = new Set();
-    const signatureKeys = new Set();
-    const credentialTypes = new Set();
-    for (const [i, n] of tree.entries()) {
-        const nodeIndex = toNodeIndex(i);
-        if (n?.nodeType === nodeTypes.leaf) {
-            if (!isLeaf(nodeIndex))
-                return new ValidationError("Received Ratchet Tree is not structurally sound");
-            const hpkeKey = bytesToBase64(n.leaf.hpkePublicKey);
-            if (hpkeKeys.has(hpkeKey))
-                return new ValidationError("hpke keys not unique");
-            else
-                hpkeKeys.add(hpkeKey);
-            const signatureKey = bytesToBase64(n.leaf.signaturePublicKey);
-            if (signatureKeys.has(signatureKey))
-                return new ValidationError("signature keys not unique");
-            else
-                signatureKeys.add(signatureKey);
-            {
-                credentialTypes.add(n.leaf.credential.credentialType);
-            }
-            const err = n.leaf.leafNodeSource === leafNodeSources.key_package
-                ? await validateLeafNodeKeyPackage(n.leaf, groupContext, false, config, authService, cs.signature)
-                : await validateLeafNodeUpdateOrCommit(n.leaf, nodeToLeafIndex(nodeIndex), groupContext, authService, cs.signature);
-            if (err !== undefined)
-                return err;
-        }
-        else if (n?.nodeType === nodeTypes.parent) {
-            if (isLeaf(nodeIndex))
-                return new ValidationError("Received Ratchet Tree is not structurally sound");
-            const hpkeKey = bytesToBase64(n.parent.hpkePublicKey);
-            if (hpkeKeys.has(hpkeKey))
-                return new ValidationError("hpke keys not unique");
-            else
-                hpkeKeys.add(hpkeKey);
-            for (const unmergedLeaf of n.parent.unmergedLeaves) {
-                const leafIndex = toLeafIndex(unmergedLeaf);
-                const dp = directPath(leafToNodeIndex(leafIndex), leafWidth(tree.length));
-                const nodeIndex = leafToNodeIndex(leafIndex);
-                if (tree[nodeIndex]?.nodeType !== nodeTypes.leaf && !dp.includes(toNodeIndex(i)))
-                    return new ValidationError("Unmerged leaf did not represent a non-blank descendant leaf node");
-                for (const parentIdx of dp) {
-                    if (parentIdx === toNodeIndex(i))
-                        break;
-                    const dpNode = tree[parentIdx];
-                    if (dpNode !== undefined) {
-                        if (dpNode.nodeType !== nodeTypes.parent)
-                            return new InternalError("Expected parent node");
-                        if (!dpNode.parent.unmergedLeaves.includes(unmergedLeaf))
-                            return new ValidationError("non-blank intermediate node must list leaf node in its unmerged_leaves");
-                    }
-                }
-            }
-        }
-    }
-    for (const n of tree) {
-        if (n?.nodeType === nodeTypes.leaf) {
-            for (const credentialType of credentialTypes) {
-                if (!n.leaf.capabilities.credentials.includes(credentialType))
-                    return new ValidationError("LeafNode has credential that is not supported by member of the group");
-            }
-        }
-    }
-    const parentHashesVerified = await verifyParentHashes(tree, cs.hash, cache);
-    if (!parentHashesVerified)
-        return new CryptoVerificationError("Unable to verify parent hash");
-    if (!constantTimeEqual(treeHash, await treeHashRoot(tree, cs.hash, cache)))
-        return new ValidationError("Unable to verify tree hash");
-}
-export async function validateLeafNodeUpdateOrCommit(leafNode, leafIndex, groupContext, authService, s) {
-    const signatureValid = await verifyLeafNodeSignature(leafNode, groupContext.groupId, leafIndex, s);
-    if (!signatureValid)
-        return new CryptoVerificationError("Could not verify leaf node signature");
-    const commonError = await validateLeafNodeCommon(leafNode, groupContext, authService);
-    if (commonError !== undefined)
-        return commonError;
-}
-export function throwIfDefined(err) {
-    if (err !== undefined)
-        throw err;
-}
-async function validateLeafNodeCommon(leafNode, groupContext, authService) {
-    const credentialValid = await authService.validateCredential(leafNode.credential, leafNode.signaturePublicKey);
-    if (!credentialValid)
-        return new ValidationError("Could not validate credential");
-    const requiredCapabilities = groupContext.extensions.find((e) => e.extensionType === defaultExtensionTypes.required_capabilities);
-    if (requiredCapabilities !== undefined) {
-        const caps = requiredCapabilities.extensionData;
-        const leafSupportsCapabilities = capabiltiesAreSupported(caps, leafNode.capabilities);
-        if (!leafSupportsCapabilities)
-            return new ValidationError("LeafNode does not support required capabilities");
-    }
-    const extensionsSupported = extensionsSupportedByCapabilities(leafNode.extensions, leafNode.capabilities);
-    if (!extensionsSupported)
-        return new ValidationError("LeafNode contains extension not listed in capabilities");
-}
-async function validateLeafNodeKeyPackage(leafNode, groupContext, sentByClient, config, authService, s) {
-    const signatureValid = await verifyLeafNodeSignatureKeyPackage(leafNode, s);
-    if (!signatureValid)
-        return new CryptoVerificationError("Could not verify leaf node signature");
-    //verify lifetime
-    if (sentByClient || config.validateLifetimeOnReceive) {
-        if (leafNode.leafNodeSource === leafNodeSources.key_package) {
-            const currentTime = BigInt(Math.floor(Date.now() / 1000));
-            if (leafNode.lifetime.notBefore > currentTime || leafNode.lifetime.notAfter < currentTime)
-                return new ValidationError("Current time not within Lifetime");
-        }
-    }
-    const commonError = await validateLeafNodeCommon(leafNode, groupContext, authService);
-    if (commonError !== undefined)
-        return commonError;
-}
-export async function validateLeafNodeCredentialAndKeyUniqueness(tree, leafNode, existingLeafIndex) {
-    const hpkeKeys = new Set();
-    const signatureKeys = new Set();
-    for (const [nodeIndex, node] of tree.entries()) {
-        if (node?.nodeType === nodeTypes.leaf) {
-            const credentialType = leafNode.credential.credentialType;
-            if (!node.leaf.capabilities.credentials.includes(credentialType)) {
-                return new ValidationError("LeafNode has credential that is not supported by member of the group");
-            }
-            const hpkeKey = bytesToBase64(node.leaf.hpkePublicKey);
-            if (hpkeKeys.has(hpkeKey))
-                return new ValidationError("hpke keys not unique");
-            else
-                hpkeKeys.add(hpkeKey);
-            const signatureKey = bytesToBase64(node.leaf.signaturePublicKey);
-            if (signatureKeys.has(signatureKey) && existingLeafIndex !== nodeToLeafIndex(toNodeIndex(nodeIndex)))
-                return new ValidationError("signature keys not unique");
-            else
-                signatureKeys.add(signatureKey);
-        }
-        else if (node?.nodeType === nodeTypes.parent) {
-            const hpkeKey = bytesToBase64(node.parent.hpkePublicKey);
-            if (hpkeKeys.has(hpkeKey))
-                return new ValidationError("hpke keys not unique");
-            else
-                hpkeKeys.add(hpkeKey);
-        }
-    }
-}
-async function validateKeyPackage(kp, groupContext, tree, sentByClient, config, authService, s) {
-    if (kp.cipherSuite !== groupContext.cipherSuite)
-        return new ValidationError("Invalid CipherSuite");
-    if (kp.version !== groupContext.version)
-        return new ValidationError("Invalid mls version");
-    const leafNodeConsistentWithTree = await validateLeafNodeCredentialAndKeyUniqueness(tree, kp.leafNode);
-    if (leafNodeConsistentWithTree !== undefined)
-        return leafNodeConsistentWithTree;
-    const leafNodeError = await validateLeafNodeKeyPackage(kp.leafNode, groupContext, sentByClient, config, authService, s);
-    if (leafNodeError !== undefined)
-        return leafNodeError;
-    const signatureValid = await verifyKeyPackage(kp, s);
-    if (!signatureValid)
-        return new CryptoVerificationError("Invalid keypackage signature");
-    if (constantTimeEqual(kp.initKey, kp.leafNode.hpkePublicKey))
-        return new ValidationError("Cannot have identicial init and encryption keys");
-}
-function validateReinit(allProposals, reinit, gc) {
-    if (allProposals.length !== 1)
-        return new ValidationError("Reinit proposal needs to be commited by itself");
-    if (reinit.version < gc.version)
-        return new ValidationError("A ReInit proposal cannot use a version less than the version for the current group");
-}
-function validateExternalInit(grouped) {
-    if (grouped[defaultProposalTypes.external_init].length > 1)
-        return new ValidationError("Cannot contain more than one external_init proposal");
-    if (grouped[defaultProposalTypes.remove].length > 1)
-        return new ValidationError("Cannot contain more than one remove proposal");
-    if (grouped[defaultProposalTypes.add].length > 0 ||
-        grouped[defaultProposalTypes.group_context_extensions].length > 0 ||
-        grouped[defaultProposalTypes.reinit].length > 0 ||
-        grouped[defaultProposalTypes.update].length > 0)
-        return new ValidationError("Invalid proposals");
-}
-function validateRemove(remove, tree) {
-    if (tree[leafToNodeIndex(toLeafIndex(remove.removed))] === undefined)
-        return new ValidationError("Tried to remove empty leaf node");
-}
 function extractAppDataUpdates(allProposals) {
     return allProposals.flatMap(({ proposal }) => (isAppDataUpdateProposal(proposal) ? [proposal.appDataUpdate] : []));
 }
-// The leaf indices removed by self_remove proposals: the leaving member is the
-// proposal's MLS sender (the body is empty). Validated by validateSelfRemoveProposals.
-function extractSelfRemoveLeafIndices(allProposals) {
-    return allProposals.flatMap(({ proposal, senderLeafIndex }) => isSelfRemoveProposal(proposal) && senderLeafIndex !== undefined ? [senderLeafIndex] : []);
-}
-function validateSelfRemoveProposals(allProposals, committerLeafIndex, grouped, tree) {
-    const seen = new Set();
-    for (const { proposal, senderLeafIndex } of allProposals) {
-        if (!isSelfRemoveProposal(proposal))
-            continue;
-        // The leaver is the proposal's sender. A by-value (inline) self_remove
-        // inherits the committer's leaf index, which both loses the true sender and
-        // means the committer would remove their own leaf (RFC 9420 §12.2). So a
-        // self_remove must arrive by reference from another member.
-        if (senderLeafIndex === undefined || senderLeafIndex === committerLeafIndex)
-            return new ValidationError("self_remove proposal must be committed by reference by another member");
-        if (tree[leafToNodeIndex(toLeafIndex(senderLeafIndex))] === undefined)
-            return new ValidationError("self_remove proposal targets an empty leaf node");
-        if (seen.has(senderLeafIndex))
-            return new ValidationError("Commit cannot contain multiple self_remove proposals for the same leaf");
-        seen.add(senderLeafIndex);
-        if (grouped[defaultProposalTypes.remove].some((r) => r.proposal.remove.removed === senderLeafIndex) ||
-            grouped[defaultProposalTypes.update].some((u) => u.senderLeafIndex === senderLeafIndex))
-            return new ValidationError("Commit cannot contain a self_remove and a remove/update for the same leaf");
-    }
-}
-function validateAppDataUpdateProposals(allProposals, gceExtensions, currentExtensions) {
-    const proposalTypes = allProposals.map(({ proposal }) => proposal.proposalType);
-    const firstAppDataUpdate = proposalTypes.indexOf(appDataUpdateProposalType);
-    // AppDataUpdate proposals are processed after all other proposals, so they must
-    // appear after a GroupContextExtensions proposal in the proposal list
-    if (firstAppDataUpdate !== -1) {
-        const lastGroupContextExtensions = proposalTypes.lastIndexOf(defaultProposalTypes.group_context_extensions);
-        if (lastGroupContextExtensions > firstAppDataUpdate)
-            return new ValidationError("AppDataUpdate proposals must appear after a GroupContextExtensions proposal");
-    }
-    // When required_capabilities includes the AppDataUpdate proposal type, a
-    // GroupContextExtensions proposal must not add, remove, or modify the
-    // app_data_dictionary extension. The dictionary is protected when either the
-    // current group context or the proposed extensions require the AppDataUpdate
-    // proposal type, so the protection cannot be bypassed by simultaneously
-    // dropping the capability and modifying the dictionary
-    if (gceExtensions !== undefined) {
-        const requiresAppDataUpdate = (extensions) => extensions
-            .find((e) => e.extensionType === defaultExtensionTypes.required_capabilities)
-            ?.extensionData.proposalTypes.includes(appDataUpdateProposalType) === true;
-        if (requiresAppDataUpdate(currentExtensions) || requiresAppDataUpdate(gceExtensions)) {
-            const currentDictionary = currentExtensions.find((e) => e.extensionType === appDataDictionaryExtensionType)?.extensionData;
-            const proposedDictionary = gceExtensions.find((e) => e.extensionType === appDataDictionaryExtensionType)?.extensionData;
-            const dictionaryUnchanged = currentDictionary === undefined
-                ? proposedDictionary === undefined
-                : proposedDictionary !== undefined &&
-                    constantTimeEqual(currentDictionary, proposedDictionary);
-            if (!dictionaryUnchanged)
-                return new ValidationError("GroupContextExtensions proposal cannot modify the app_data_dictionary extension when required capabilities include the AppDataUpdate proposal type");
-        }
-    }
-}
-export async function applyProposals(state, mutableTree, proposals, committerLeafIndex, pskSearch, sentByClient, clientConfig, authService, cs) {
-    const allProposals = proposals.reduce((acc, cur) => {
-        if (cur.proposalOrRefType === proposalOrRefTypes.proposal)
-            return [...acc, { proposal: cur.proposal, senderLeafIndex: committerLeafIndex }];
-        const p = state.unappliedProposals[bytesToBase64(cur.reference)];
-        if (p === undefined)
-            throw new ValidationError("Could not find proposal with supplied reference");
-        return [...acc, p];
-    }, []);
-    const grouped = allProposals.reduce((acc, cur) => {
-        //this skips any custom proposals
-        if (isDefaultProposal(cur.proposal)) {
-            const proposalType = cur.proposal.proposalType;
-            const proposals = acc[proposalType] ?? [];
-            return { ...acc, [cur.proposal.proposalType]: [...proposals, cur] };
+function preprocessProposals(proposals, updatePath, committerLeafIndex, tree, unappliedProposals, sentByClient) {
+    const adds = new Array();
+    const leafChanges = new Map();
+    const removals = new Set();
+    const selfRemovals = new Set();
+    const psks = new Array();
+    const pskIds = new Set();
+    const allProposals = new Array();
+    const nonDefaultProposalTypes = new Set();
+    let gce;
+    let externalInit;
+    let reinit;
+    let hasReferences = false;
+    function handleProposal(proposal, inline, senderLeafIndex) {
+        if (isDefaultProposal(proposal)) {
+            switch (proposal.proposalType) {
+                case defaultProposalTypes.add:
+                    adds.push({ keyPackage: proposal.add.keyPackage, authenticated: !inline, sentByClient });
+                    break;
+                case defaultProposalTypes.update: {
+                    if (inline) {
+                        throw new ValidationError("Committer can't update themselves via proposal");
+                    }
+                    if (senderLeafIndex === undefined)
+                        throw new Error("Can't apply update proposal from unknown sender?");
+                    const leafIndex = toLeafIndex(senderLeafIndex);
+                    const leaf = getLeafNode(tree, leafIndex);
+                    checkLeafTarget(leafIndex, committerLeafIndex, leafChanges, removals);
+                    leafChanges.set(leafIndex, {
+                        oldLeafNode: leaf,
+                        newLeafNode: proposal.update.leafNode,
+                        authenticated: true,
+                    });
+                    break;
+                }
+                case defaultProposalTypes.remove: {
+                    if (inline && proposal.remove.removed === committerLeafIndex) {
+                        throw new ValidationError("Commiter can't remove themselves via inline proposal");
+                    }
+                    const removedIndex = toLeafIndex(proposal.remove.removed);
+                    if (tree[leafToNodeIndex(removedIndex)] === undefined) {
+                        throw new ValidationError("Remove Proposal cannot target empty leaf");
+                    }
+                    checkLeafTarget(removedIndex, committerLeafIndex, leafChanges, removals);
+                    removals.add(removedIndex);
+                    break;
+                }
+                case defaultProposalTypes.psk: {
+                    const asString = bytesToBase64(encode(pskIdEncoder, proposal.psk.preSharedKeyId));
+                    if (pskIds.has(asString))
+                        throw new ValidationError("Commit cannot contain multiple PreSharedKey proposals that reference the same PreSharedKeyID");
+                    pskIds.add(asString);
+                    psks.push(proposal.psk);
+                    break;
+                }
+                case defaultProposalTypes.group_context_extensions: {
+                    if (gce !== undefined)
+                        throw new ValidationError("Commit cannot contain multiple GroupContextExtension Proposals");
+                    else
+                        gce = { groupContextExtensions: proposal.groupContextExtensions, inline };
+                    break;
+                }
+                case defaultProposalTypes.reinit: {
+                    if (reinit !== undefined)
+                        throw new ValidationError("Commit cannot contain multiple reinit Proposals");
+                    reinit = proposal.reinit;
+                    break;
+                }
+                case defaultProposalTypes.external_init: {
+                    if (externalInit !== undefined)
+                        throw new ValidationError("Commit cannot contain multiple external_init Proposals");
+                    externalInit = proposal.externalInit;
+                    break;
+                }
+            }
         }
         else {
-            return acc;
+            nonDefaultProposalTypes.add(proposal.proposalType);
+            if (isSelfRemoveProposal(proposal))
+                handleSelfRemove(inline, senderLeafIndex);
         }
-    }, emptyProposals);
-    const zeroes = new Uint8Array(cs.kdf.size);
-    const isExternalInit = grouped[defaultProposalTypes.external_init].length > 0;
-    if (!isExternalInit) {
-        if (grouped[defaultProposalTypes.reinit].length > 0) {
-            const reinit = grouped[defaultProposalTypes.reinit].at(0).proposal.reinit;
-            throwIfDefined(validateReinit(allProposals, reinit, state.groupContext));
-            return {
-                pskSecret: zeroes,
-                pskIds: [],
-                needsUpdatePath: false,
-                additionalResult: {
-                    kind: "reinit",
-                    reinit,
-                },
-                selfRemoved: false,
-                allProposals,
-                updatedLeaves: [],
-                removedLeaves: [],
-            };
+    }
+    // self_remove (draft-ietf-mls-extensions) has an empty body: the leaving member
+    // is the proposal's sender, so it must be committed by reference by another
+    // member. The sender's leaf is removed exactly like a Remove proposal target
+    function handleSelfRemove(inline, senderLeafIndex) {
+        if (inline || senderLeafIndex === undefined || senderLeafIndex === committerLeafIndex)
+            throw new ValidationError("self_remove proposal must be committed by reference by another member");
+        const leafIndex = toLeafIndex(senderLeafIndex);
+        if (tree[leafToNodeIndex(leafIndex)] === undefined)
+            throw new ValidationError("self_remove proposal targets an empty leaf node");
+        if (selfRemovals.has(leafIndex))
+            throw new ValidationError("Commit cannot contain multiple self_remove proposals for the same leaf");
+        selfRemovals.add(leafIndex);
+        if (leafChanges.has(leafIndex) || removals.has(leafIndex))
+            throw new ValidationError("Commit cannot contain a self_remove and a remove/update for the same leaf");
+        removals.add(leafIndex);
+    }
+    for (const proposal of proposals) {
+        if (proposal.proposalOrRefType === proposalOrRefTypes.proposal) {
+            handleProposal(proposal.proposal, true);
+            allProposals.push({ proposal: proposal.proposal, senderLeafIndex: committerLeafIndex, authenticated: false });
         }
-        throwIfDefined(await validateProposals(grouped, committerLeafIndex, state.groupContext, clientConfig.keyPackageEqualityConfig, authService, mutableTree));
-        const newExtensions = flattenExtensions(grouped[defaultProposalTypes.group_context_extensions]);
-        throwIfDefined(validateAppDataUpdateProposals(allProposals, newExtensions, state.groupContext.extensions));
-        throwIfDefined(validateSelfRemoveProposals(allProposals, committerLeafIndex, grouped, mutableTree));
-        const selfRemoveLeafIndices = extractSelfRemoveLeafIndices(allProposals);
-        const appDataUpdates = extractAppDataUpdates(allProposals);
-        const updatedExtensions = appDataUpdates.length > 0
-            ? applyAppDataUpdates(newExtensions ?? state.groupContext.extensions, appDataUpdates, clientConfig.appDataUpdateCallback)
-            : newExtensions;
-        const addedLeafNodes = await applyTreeMutations(mutableTree, grouped, state.groupContext, sentByClient, authService, clientConfig.lifetimeConfig, cs.signature, selfRemoveLeafIndices);
-        const [updatedPskSecret, pskIds] = await accumulatePskSecret(grouped[defaultProposalTypes.psk].map((p) => p.proposal.psk.preSharedKeyId), pskSearch, cs, zeroes);
-        const selfRemoved = mutableTree[leafToNodeIndex(toLeafIndex(state.privatePath.leafIndex))] === undefined;
-        const needsUpdatePath = allProposals.length === 0 ||
-            allProposals.some(({ proposal }) => {
-                const t = proposal.proposalType;
-                return (t !== defaultProposalTypes.add &&
-                    t !== defaultProposalTypes.psk &&
-                    t !== defaultProposalTypes.reinit &&
-                    t !== appDataUpdateProposalType);
-            });
-        const updatedLeaves = [
-            ...grouped[defaultProposalTypes.update].map(({ senderLeafIndex }) => toLeafIndex(senderLeafIndex)),
-            ...addedLeafNodes.map(([leafIndex]) => leafIndex),
-        ];
-        const removedLeaves = [
-            ...grouped[defaultProposalTypes.remove].map(({ proposal }) => toLeafIndex(proposal.remove.removed)),
-            ...selfRemoveLeafIndices.map((i) => toLeafIndex(i)),
-        ];
+        else {
+            const base64 = bytesToBase64(proposal.reference);
+            if (!Object.hasOwn(unappliedProposals, base64))
+                throw new ValidationError("Could not find proposal with supplied reference");
+            const p = unappliedProposals[base64];
+            hasReferences = true;
+            handleProposal(p.proposal, false, p.senderLeafIndex);
+            allProposals.push({ ...p, authenticated: true });
+        }
+    }
+    if (externalInit !== undefined) {
+        if (nonDefaultProposalTypes.size > 0)
+            throw new ValidationError("ExternalInit cannot have non-default proposals");
+        if (removals.size > 1)
+            throw new ValidationError("ExternalInit can only have up to one Remove proposal");
+        if (adds.length > 0)
+            throw new ValidationError("ExternalInit cannot have Add Proposal");
+        if (leafChanges.size > 0)
+            throw new ValidationError("ExternalInit cannot have Update Proposal");
+        if (gce !== undefined)
+            throw new ValidationError("ExternalInit cannot have GroupContextExtensions Proposal");
+        if (reinit !== undefined)
+            throw new ValidationError("ExternalInit cannot have Reinit proposal");
+        if (hasReferences)
+            throw new ValidationError("ExternalInit cannot have proposal references");
+        if (committerLeafIndex !== undefined)
+            throw new ValidationError("ExternalInit cannot come from a member commit");
+        const remove = removals.values().next().value;
+        const availableLeafIndex = nodeToLeafIndex(findBlankLeafNodeIndexOrExtend(tree));
+        const externalCommiterLeafIndex = remove === undefined ? availableLeafIndex : toLeafIndex(Math.min(availableLeafIndex, remove));
+        if (updatePath === undefined) {
+            throw new ValidationError("ExternalInit must have an UpdatePath?");
+        }
+        const leafChange = {
+            newLeafNode: updatePath.path.leafNode,
+            authenticated: updatePath.authenticated,
+            oldLeafNode: undefined,
+        };
+        if (remove !== undefined) {
+            const removeNodeIndex = leafToNodeIndex(remove);
+            const oldLeafNode = tree[removeNodeIndex];
+            if (oldLeafNode === undefined || oldLeafNode.nodeType === nodeTypes.parent) {
+                throw new InternalError("Found parent node in leaf Node position");
+            }
+            leafChange["oldLeafNode"] = oldLeafNode.leaf;
+        }
+        leafChanges.set(externalCommiterLeafIndex, leafChange);
+        const leafValidation = {
+            adds,
+            leafChanges,
+            removals,
+            groupContextExtensions: undefined,
+        };
         return {
-            pskSecret: updatedPskSecret,
-            additionalResult: {
-                kind: "memberCommit",
-                addedLeafNodes,
-                extensions: updatedExtensions,
-            },
-            pskIds,
-            needsUpdatePath,
-            selfRemoved,
+            kind: "externalInit",
+            externalInit,
+            committerLeafIndex: externalCommiterLeafIndex,
+            leafValidation,
+            psks,
             allProposals,
-            updatedLeaves,
-            removedLeaves,
+        };
+    }
+    if (committerLeafIndex === undefined) {
+        throw new ValidationError("Member commit must have a commiter leafIndex");
+    }
+    if (updatePath !== undefined) {
+        const oldLeafNode = tree[leafToNodeIndex(committerLeafIndex)];
+        if (oldLeafNode?.nodeType === nodeTypes.parent) {
+            throw new InternalError("Found parent node in leaf position");
+        }
+        leafChanges.set(committerLeafIndex, {
+            newLeafNode: updatePath.path.leafNode,
+            oldLeafNode: oldLeafNode?.leaf,
+            authenticated: updatePath.authenticated,
+        });
+    }
+    if (reinit !== undefined) {
+        if (proposals.length > 1) {
+            throw new ValidationError("Reinit cannot contain any other proposals");
+        }
+        const leafValidation = {
+            leafChanges,
+            adds: [],
+            removals: new Set(),
+            groupContextExtensions: undefined,
+        };
+        return { kind: "reinit", reinit, committerLeafIndex, leafValidation, allProposals };
+    }
+    const groupContextExtensions = gce !== undefined ? parseGce(gce.groupContextExtensions, !gce.inline) : undefined;
+    const leafValidation = {
+        adds,
+        leafChanges,
+        removals,
+        groupContextExtensions,
+        nonDefaultProposalTypes,
+    };
+    return { kind: "memberCommit", committerLeafIndex, psks, leafValidation, allProposals };
+}
+function checkLeafTarget(leafIndex, committerLeafIndex, leafChanges, removals) {
+    if (leafIndex === committerLeafIndex) {
+        throw new ValidationError("Commit cannot update or remove the committer via a proposal");
+    }
+    if (leafChanges.has(leafIndex) || removals.has(leafIndex)) {
+        throw new ValidationError("Commit cannot contain multiple update and/or remove proposals " + "that apply to the same leaf");
+    }
+}
+function parseGce(gce, authenticated) {
+    const seen = new Set();
+    let newExternalSenders = undefined;
+    let newRequiredCapabilities = undefined;
+    for (const extension of gce.extensions) {
+        if (seen.has(extension.extensionType)) {
+            throw new ValidationError(`Duplicate extension type: ${extension.extensionType}`);
+        }
+        seen.add(extension.extensionType);
+        if (isExternalSendersExtension(extension)) {
+            newExternalSenders = extension.extensionData;
+        }
+        else if (isRequiredCapabilitiesExtension(extension)) {
+            newRequiredCapabilities = extension.extensionData;
+        }
+    }
+    return { groupContextExtensions: gce.extensions, authenticated, newExternalSenders, newRequiredCapabilities };
+}
+export async function applyProposals(state, mutableTree, updatePath, proposals, committerLeafIndex, pskSearch, clientConfig, authService, sentByClient, cs, isResumption = false) {
+    const existingRequiredCapabilities = findExtension(defaultExtensionTypes.required_capabilities, state.groupContext.extensions);
+    const processedProposals = preprocessProposals(proposals, updatePath !== undefined ? { path: updatePath, authenticated: false } : undefined, committerLeafIndex, mutableTree, state.unappliedProposals, sentByClient);
+    const zeroes = new Uint8Array(cs.kdf.size);
+    const pskIds = processedProposals.kind === "reinit" ? [] : processedProposals.psks.map((p) => p.preSharedKeyId);
+    const updatedPskSecret = await accumulatePskSecret(pskIds, pskSearch, cs, zeroes, isResumption);
+    const requiredCapabilities = processedProposals.leafValidation.groupContextExtensions === undefined
+        ? existingRequiredCapabilities
+        : processedProposals.leafValidation.groupContextExtensions.newRequiredCapabilities;
+    const authIndices = await validateProposalsExtractAuthIndices(processedProposals.leafValidation, updatePath?.nodes, requiredCapabilities, state.groupContext, processedProposals.leafValidation.groupContextExtensions?.groupContextExtensions ?? state.groupContext.extensions, clientConfig, authService.batchSize, cs.signature);
+    throwIfDefined(validateProposalsAgainstFullTree(mutableTree, authIndices.treeIndexes, processedProposals.leafValidation, clientConfig.keyPackageEqualityConfig, processedProposals.leafValidation.removals, processedProposals.leafValidation.groupContextExtensions));
+    if (authIndices.authInput.length > 0) {
+        const authResult = await authenticateCredentials(authIndices.authInput, authService);
+        if (authResult.kind === "error") {
+            throw new AuthenticationError(authResult.error);
+        }
+    }
+    const gceExtensions = processedProposals.leafValidation.groupContextExtensions?.groupContextExtensions;
+    // AppDataUpdate proposals are applied after all other proposals, on top of the
+    // (possibly GroupContextExtensions-updated) extensions. External commits and
+    // reinit commits cannot contain them (rejected in preprocessProposals)
+    let newExtensions = gceExtensions;
+    if (processedProposals.kind === "memberCommit") {
+        throwIfDefined(validateAppDataUpdateProposals(processedProposals.allProposals, gceExtensions, state.groupContext.extensions));
+        const appDataUpdates = extractAppDataUpdates(processedProposals.allProposals);
+        if (appDataUpdates.length > 0)
+            newExtensions = applyAppDataUpdates(gceExtensions ?? state.groupContext.extensions, appDataUpdates, clientConfig.appDataUpdateCallback);
+    }
+    const { addedLeafNodes, updatedLeaves, removedLeaves } = applyTreeMutations(mutableTree, processedProposals);
+    const selfRemoved = processedProposals.leafValidation.removals.has(toLeafIndex(state.privatePath.leafIndex));
+    const needsUpdatePath = processedProposals.allProposals.length === 0 ||
+        processedProposals.allProposals.some(({ proposal }) => {
+            const t = proposal.proposalType;
+            return (t !== defaultProposalTypes.add &&
+                t !== defaultProposalTypes.psk &&
+                t !== defaultProposalTypes.reinit &&
+                t !== appDataUpdateProposalType);
+        });
+    const proposalsData = await deriveProposalsData(processedProposals, cs, state, mutableTree, addedLeafNodes, newExtensions);
+    return {
+        pskSecret: updatedPskSecret,
+        additionalResult: proposalsData,
+        pskIds,
+        needsUpdatePath,
+        selfRemoved,
+        allProposals: processedProposals.allProposals,
+        updatedLeaves,
+        removedLeaves,
+    };
+}
+async function deriveProposalsData(proposals, cs, state, mutableTree, addedLeafNodes, newExtensions) {
+    if (proposals.kind === "externalInit") {
+        const externalKeyPair = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret);
+        const externalInitSecret = await importSecret(await cs.hpke.exportPrivateKey(externalKeyPair.privateKey), proposals.externalInit.kemOutput, cs);
+        return {
+            kind: "externalCommit",
+            externalInitSecret,
+            newMemberLeafIndex: nodeToLeafIndex(findBlankLeafNodeIndexOrExtend(mutableTree)),
+        };
+        //12.4.3.2 External Commits MUST contain a path field (and is therefore a "full" Commit)
+    }
+    else if (proposals.kind === "reinit") {
+        const reinit = proposals.reinit;
+        throwIfDefined(validateReinit(proposals.reinit, state.groupContext));
+        return {
+            kind: "reinit",
+            reinit,
         };
     }
     else {
-        throwIfDefined(validateExternalInit(grouped));
-        throwIfDefined(validateAppDataUpdateProposals(allProposals, undefined, state.groupContext.extensions));
-        const appDataUpdates = extractAppDataUpdates(allProposals);
-        const updatedExtensions = appDataUpdates.length > 0
-            ? applyAppDataUpdates(state.groupContext.extensions, appDataUpdates, clientConfig.appDataUpdateCallback)
-            : undefined;
-        grouped[defaultProposalTypes.remove].forEach(({ proposal }) => {
-            removeLeafNodeMutable(mutableTree, toLeafIndex(proposal.remove.removed));
-        });
-        const zeroes = new Uint8Array(cs.kdf.size);
-        const [updatedPskSecret, pskIds] = await accumulatePskSecret(grouped[defaultProposalTypes.psk].map((p) => p.proposal.psk.preSharedKeyId), pskSearch, cs, zeroes);
-        const initProposal = grouped[defaultProposalTypes.external_init].at(0);
-        const externalKeyPair = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret);
-        const externalInitSecret = await importSecret(await cs.hpke.exportPrivateKey(externalKeyPair.privateKey), initProposal.proposal.externalInit.kemOutput, cs);
-        const removedLeaves = grouped[defaultProposalTypes.remove].map(({ proposal }) => toLeafIndex(proposal.remove.removed));
         return {
-            needsUpdatePath: true,
-            pskSecret: updatedPskSecret,
-            pskIds,
-            additionalResult: {
-                kind: "externalCommit",
-                externalInitSecret,
-                newMemberLeafIndex: nodeToLeafIndex(findBlankLeafNodeIndexOrExtend(mutableTree)),
-                extensions: updatedExtensions,
-            },
-            selfRemoved: false,
-            allProposals,
-            updatedLeaves: [],
-            removedLeaves,
+            kind: "memberCommit",
+            addedLeafNodes,
+            extensions: newExtensions,
         };
     }
 }
@@ -621,12 +499,18 @@ export async function joinGroupInternal(params) {
     const groupSecrets = await decryptGroupSecrets(privKey, keyPackageRef, welcome, cs.hpke);
     if (groupSecrets === undefined)
         throw new CodecError("Could not decode group secrets");
+    const resumptionPsk = groupSecrets.psks.find((id) => id.psktype === pskTypes.resumption);
+    if (params.expectedResumptionPskUsage !== undefined) {
+        if (resumptionPsk === undefined)
+            throw new ValidationError("Missing required resumption PSK");
+        if (resumptionPsk.usage !== params.expectedResumptionPskUsage)
+            throw new ValidationError("Resumption PSK usage mismatch");
+    }
     const zeroes = new Uint8Array(cs.kdf.size);
-    const [pskSecret, pskIds] = await accumulatePskSecret(groupSecrets.psks, pskSearch, cs, zeroes);
+    const pskSecret = await accumulatePskSecret(groupSecrets.psks, pskSearch, cs, zeroes, resumingFromState !== undefined);
     const gi = await decryptGroupInfo(welcome, groupSecrets.joinerSecret, pskSecret, cs);
     if (gi === undefined)
         throw new CodecError("Could not decode group info");
-    const resumptionPsk = pskIds.find((id) => id.psktype === pskTypes.resumption);
     if (resumptionPsk !== undefined) {
         if (resumingFromState === undefined)
             throw new ValidationError("No prior state passed for resumption");
@@ -661,9 +545,6 @@ export async function joinGroupInternal(params) {
     }
     if (signerNode.nodeType === nodeTypes.parent)
         throw new ValidationError("Expected non blank leaf node");
-    const credentialVerified = await authService.validateCredential(signerNode.leaf.credential, signerNode.leaf.signaturePublicKey);
-    if (!credentialVerified)
-        throw new ValidationError("Could not validate credential");
     const groupInfoSignatureVerified = await verifyGroupInfoSignature(gi, signerNode.leaf.signaturePublicKey, cs.signature);
     if (!groupInfoSignatureVerified)
         throw new CryptoVerificationError("Could not verify groupInfo signature");
@@ -681,7 +562,7 @@ export async function joinGroupInternal(params) {
     const ancestorNodeIndex = firstCommonAncestor(tree, newLeaf, toLeafIndex(gi.signer));
     const updatedPkp = groupSecrets.pathSecret === undefined
         ? privateKeyPath
-        : mergePrivateKeyPaths(await toPrivateKeyPath(await pathToRoot(tree, ancestorNodeIndex, groupSecrets.pathSecret, cs.kdf), newLeaf, cs), privateKeyPath);
+        : mergePrivateKeyPaths(await toPrivateKeyPath(await pathToRoot(tree, ancestorNodeIndex, groupSecrets.pathSecret, cs.kdf), newLeaf, cs, tree), privateKeyPath);
     const [keySchedule, encryptionSecret] = await deriveKeySchedule(groupSecrets.joinerSecret, pskSecret, gi.groupContext, cs.kdf);
     const confirmationTagVerified = await verifyGroupInfoConfirmationTag(gi, groupSecrets.joinerSecret, pskSecret, cs);
     if (!confirmationTagVerified)
@@ -758,32 +639,119 @@ export async function exportSecret(publicKey, cs) {
 async function importSecret(privateKey, kemOutput, cs) {
     return cs.hpke.importSecret(await cs.hpke.importPrivateKey(privateKey), new TextEncoder().encode("MLS 1.0 external init secret"), kemOutput, cs.kdf.size, new Uint8Array());
 }
-async function applyTreeMutations(mutableTree, grouped, gc, sentByClient, authService, lifetimeConfig, s, selfRemoveLeafIndices = []) {
-    for (const { senderLeafIndex, proposal } of grouped[defaultProposalTypes.update]) {
-        if (senderLeafIndex === undefined)
-            throw new InternalError("No sender index found for update proposal");
-        throwIfDefined(await validateLeafNodeUpdateOrCommit(proposal.update.leafNode, senderLeafIndex, gc, authService, s));
-        throwIfDefined(await validateLeafNodeCredentialAndKeyUniqueness(mutableTree, proposal.update.leafNode, senderLeafIndex));
-        updateLeafNodeMutable(mutableTree, proposal.update.leafNode, toLeafIndex(senderLeafIndex));
+function applyTreeMutations(mutableTree, grouped) {
+    const updatedLeaves = [];
+    const removedLeaves = [];
+    for (const [leafIndex, proposal] of grouped.leafValidation.leafChanges) {
+        // The committer's leaf is applied with the UpdatePath but still counts as changed
+        updatedLeaves.push(leafIndex);
+        if (leafIndex !== grouped.committerLeafIndex) {
+            updateLeafNodeMutable(mutableTree, proposal.newLeafNode, leafToNodeIndex(leafIndex));
+        }
     }
-    grouped[defaultProposalTypes.remove].forEach(({ proposal }) => {
-        throwIfDefined(validateRemove(proposal.remove, mutableTree));
-        removeLeafNodeMutable(mutableTree, toLeafIndex(proposal.remove.removed));
-    });
-    // self_remove blanks the leaving member's own leaf (sender), like a remove but
-    // proposed by the leaver and committed by another member. Validated upstream.
-    for (const leafIndex of selfRemoveLeafIndices) {
-        removeLeafNodeMutable(mutableTree, toLeafIndex(leafIndex));
+    for (const removed of grouped.leafValidation.removals) {
+        removeLeafNodeMutable(mutableTree, removed);
+        removedLeaves.push(removed);
     }
-    const addedLNs = new Array(grouped[defaultProposalTypes.add].length);
-    for (const [index, { proposal }] of grouped[defaultProposalTypes.add].entries()) {
-        throwIfDefined(await validateKeyPackage(proposal.add.keyPackage, gc, mutableTree, sentByClient, lifetimeConfig, authService, s));
-        const leafNodeIndex = addLeafNodeMutable(mutableTree, proposal.add.keyPackage.leafNode);
-        addedLNs[index] = [nodeToLeafIndex(leafNodeIndex), proposal.add.keyPackage];
+    const addedLeafNodes = new Array(grouped.leafValidation.adds.length);
+    for (const [index, add] of grouped.leafValidation.adds.entries()) {
+        const leafNodeIndex = addLeafNodeMutable(mutableTree, add.keyPackage.leafNode);
+        const leafIndex = nodeToLeafIndex(leafNodeIndex);
+        addedLeafNodes[index] = [leafIndex, add.keyPackage];
+        updatedLeaves.push(leafIndex);
     }
-    return addedLNs;
+    return { addedLeafNodes, updatedLeaves, removedLeaves };
 }
-export async function processProposal(state, content, proposal, h) {
+export async function processProposal(state, content, proposal, senderLeafIndex, clientConfig, authService, impl) {
+    //Whenever a new credential is introduced in the group, it MUST be validated with the AS. In particular, at the following events in the protocol:
+    //When a member receives an Add proposal adding a member to the group
+    const requiredCapabilities = findExtension(defaultExtensionTypes.required_capabilities, state.groupContext.extensions);
+    if (!isDefaultProposal(proposal) &&
+        !supportsNonDefaultProposalType(proposal.proposalType, getOwnLeafNode(state).capabilities.proposals)) {
+        throw new ValidationError(`Unsupported proposal type: ${proposal.proposalType}`);
+    }
+    if (isDefaultProposal(proposal)) {
+        switch (proposal.proposalType) {
+            case defaultProposalTypes.add:
+                await validateAddProposal(proposal, state, requiredCapabilities, clientConfig, authService, impl);
+                break;
+            case defaultProposalTypes.psk:
+                validatePskId(proposal.psk.preSharedKeyId, impl.kdf.size);
+                break;
+            case defaultProposalTypes.update:
+                if (senderLeafIndex === undefined)
+                    throw new ValidationError("Received an Update proposal from a non-member");
+                await validateUpdateProposal(proposal, senderLeafIndex, requiredCapabilities, clientConfig, state.groupContext, state.ratchetTree, authService, impl);
+                break;
+            case defaultProposalTypes.group_context_extensions:
+                await validateGroupContextExtensionProposal(proposal, state, clientConfig, authService, state.ratchetTree, impl);
+                break;
+        }
+    }
+    return saveProposal(state, content, proposal, impl.hash);
+}
+/**
+ * Validates an AddProposal that is not part of a commit
+ */
+async function validateAddProposal(proposal, state, requiredCapabilities, clientConfig, authService, impl) {
+    const validationInput = {
+        adds: [{ authenticated: false, sentByClient: false, keyPackage: proposal.add.keyPackage }],
+        leafChanges: new Map(),
+        removals: new Set(),
+        groupContextExtensions: undefined,
+    };
+    const authIndices = await validateProposalsExtractAuthIndices(validationInput, [], requiredCapabilities, state.groupContext, state.groupContext.extensions, clientConfig, authService.batchSize, impl.signature);
+    throwIfDefined(validateProposalsAgainstFullTree(state.ratchetTree, authIndices.treeIndexes, validationInput, clientConfig.keyPackageEqualityConfig, new Set(), undefined));
+    if (authIndices.authInput.length > 0) {
+        const authResult = await authenticateCredentials(authIndices.authInput, authService);
+        if (authResult.kind === "error") {
+            throw new AuthenticationError(authResult.error);
+        }
+    }
+}
+/**
+ * Validates an UpdateProposal that is not part of a commit
+ */
+async function validateUpdateProposal(proposal, senderLeafIndex, requiredCapabilities, clientConfig, groupContext, tree, authService, impl) {
+    const oldLeafNode = getLeafNode(tree, senderLeafIndex);
+    const validationInput = {
+        adds: [],
+        leafChanges: new Map([
+            [senderLeafIndex, { oldLeafNode, newLeafNode: proposal.update.leafNode, authenticated: false }],
+        ]),
+        removals: new Set(),
+        groupContextExtensions: undefined,
+    };
+    const authIndices = await validateProposalsExtractAuthIndices(validationInput, [], requiredCapabilities, groupContext, groupContext.extensions, clientConfig, authService.batchSize, impl.signature);
+    throwIfDefined(validateProposalsAgainstFullTree(tree, authIndices.treeIndexes, validationInput, clientConfig.keyPackageEqualityConfig, new Set(), undefined));
+    if (authIndices.authInput.length > 0) {
+        const authResult = await authenticateCredentials(authIndices.authInput, authService);
+        if (authResult.kind === "error") {
+            throw new AuthenticationError(authResult.error);
+        }
+    }
+}
+/**
+ * Validates an ProposalGroupContextExtensions that is not part of a commit
+ */
+async function validateGroupContextExtensionProposal(proposal, state, clientConfig, authService, tree, cs) {
+    const gce = parseGce(proposal.groupContextExtensions, false);
+    const validationInput = {
+        adds: [],
+        leafChanges: new Map(),
+        groupContextExtensions: gce,
+        removals: new Set(),
+    };
+    const authIndices = await validateProposalsExtractAuthIndices(validationInput, [], gce.newRequiredCapabilities, state.groupContext, gce.groupContextExtensions, clientConfig, authService.batchSize, cs.signature);
+    throwIfDefined(validateProposalsAgainstFullTree(tree, authIndices.treeIndexes, validationInput, clientConfig.keyPackageEqualityConfig, new Set(), gce));
+    if (authIndices.authInput.length > 0) {
+        const authResult = await authenticateCredentials(authIndices.authInput, authService);
+        if (authResult.kind === "error") {
+            throw new AuthenticationError(authResult.error);
+        }
+    }
+}
+export async function saveProposal(state, content, proposal, h) {
     const ref = await makeProposalRef(content, h);
     return {
         ...state,
@@ -811,6 +779,11 @@ function removeOldHistoricalReceiverData(historicalReceiverData, max) {
     for (let n = 0; n < cutoff; n++) {
         appendSecretTreeValues(historicalReceiverData.get(sortedEpochs[n]).secretTree, toBeDeleted);
     }
-    const map = new Map(sortedEpochs.slice(-max).map((epoch) => [epoch, historicalReceiverData.get(epoch)]));
-    return [map, toBeDeleted];
+    if (max === 0) {
+        return [new Map(), toBeDeleted];
+    }
+    else {
+        const map = new Map(sortedEpochs.slice(-max).map((epoch) => [epoch, historicalReceiverData.get(epoch)]));
+        return [map, toBeDeleted];
+    }
 }

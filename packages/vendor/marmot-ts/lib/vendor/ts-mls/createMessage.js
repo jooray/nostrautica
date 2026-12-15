@@ -1,4 +1,4 @@
-import { checkCanSendApplicationMessages, getOwnLeafNode, processProposal } from "./clientState.js";
+import { checkCanSendApplicationMessages, getOwnLeafNode, saveProposal } from "./clientState.js";
 import { signLeafNodeUpdate } from "./leafNode.js";
 import { leafNodeSources } from "./leafNodeSource.js";
 import { protectProposal, protectApplicationData } from "./messageProtection.js";
@@ -21,7 +21,7 @@ export async function createProposal(params) {
     const proposal = params.proposal;
     if (publicMessage) {
         const result = await protectProposalPublic(state.signaturePrivateKey, state.keySchedule.membershipKey, state.groupContext, ad, proposal, state.privatePath.leafIndex, cs);
-        const newState = await processProposal(state, {
+        const newState = await saveProposal(state, {
             content: result.publicMessage.content,
             auth: result.publicMessage.auth,
             wireformat: wireformats.mls_public_message,
@@ -86,14 +86,14 @@ export async function createUpdateProposal(params) {
     const tbs = {
         leafNodeSource: leafNodeSources.update,
         hpkePublicKey,
-        signaturePublicKey: ownLeaf.signaturePublicKey,
-        credential: ownLeaf.credential,
-        capabilities: ownLeaf.capabilities,
-        extensions: params.leafNodeExtensions ?? ownLeaf.extensions,
+        signaturePublicKey: params.leafNodePatch?.signatureKeyPair?.publicKey ?? ownLeaf.signaturePublicKey,
+        credential: params.leafNodePatch?.credential ?? ownLeaf.credential,
+        capabilities: params.leafNodePatch?.capabilities ?? ownLeaf.capabilities,
+        extensions: params.leafNodePatch?.extensions ?? ownLeaf.extensions,
         groupId: state.groupContext.groupId,
         leafIndex: state.privatePath.leafIndex,
     };
-    const leafNode = await signLeafNodeUpdate(tbs, state.signaturePrivateKey, cs.signature);
+    const leafNode = await signLeafNodeUpdate(tbs, params.leafNodePatch?.signatureKeyPair?.signKey ?? state.signaturePrivateKey, cs.signature);
     const proposal = {
         proposalType: defaultProposalTypes.update,
         update: { leafNode },

@@ -59,8 +59,10 @@ export type PendingState = {
     /**
      * Parent state before apply. Required for BOTH commit-producing kinds —
      * `"commit"` and `"selfUpdate"` (CR-09) — because `confirmPublished` records
-     * the applied commit into retained history and the fork tree from it.
-     * Absent only for `"proposal"`.
+     * the applied commit into retained history and the fork tree from it. For a
+     * `"proposal"` it is the state the proposal was created from, so
+     * `confirmPublished` can merge just the staged proposal into the current
+     * state instead of installing a stale snapshot.
      */
     parentState?: ClientState;
     /**
@@ -124,6 +126,7 @@ export type SendResult<TEnvelope> = {
     kind: "applicationMessage";
     envelope: TEnvelope;
     newState: ClientState;
+    expiration?: bigint;
 } | {
     kind: "proposal";
     envelope: TEnvelope;
@@ -165,6 +168,8 @@ export type ProcessedIngestResult<TEnvelope> = {
     kind: "processed";
     /** Exact authenticated media source. Absent when source material was pruned. */
     sourceParent?: string;
+    /** Pinned application-plaintext deadline in Unix seconds. */
+    expiration?: bigint;
     result: ProcessMessageResult;
     envelope: TEnvelope;
     message: MlsMessage;
@@ -221,7 +226,7 @@ export type SkippedIngestResult<TEnvelope> = {
      * classified from canonical GroupContext before any peel or decrypt (D-11).
      */
     message?: MlsMessage;
-    reason: "past-epoch" | "wrong-wireformat" | "self-echo" | "duplicate" | "beyond-anchor" | "missing-retained-anchor" | "invalid-app-payload" | "self-evicted" | "group-disbanded" | "unsupported-profile";
+    reason: "past-epoch" | "expired-message" | "wrong-wireformat" | "self-echo" | "duplicate" | "beyond-anchor" | "missing-retained-anchor" | "invalid-app-payload" | "self-evicted" | "group-disbanded" | "unsupported-profile";
 };
 /** An envelope that could not be decrypted or processed after all retry attempts. */
 export type UnreadableIngestResult<TEnvelope> = {
@@ -283,6 +288,7 @@ export type InvalidatedIngestResult<TEnvelope> = {
     message: MlsMessage;
     /** The decrypted Marmot app payload bytes of the invalidated message. */
     payload?: Uint8Array;
+    expiration?: bigint;
     /** Hex confirmation tag of the losing fork-tree node it decrypted against. */
     tag?: string;
     /** MLS epoch of that fork node. */

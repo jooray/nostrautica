@@ -56,10 +56,11 @@ model = "qwen3-4b"                # cheap: nostr-context summaries
 
 [models.match]
 provider = "venice"
-model = "deepseek-v4-flash-0731"  # successor to the matching-benchmark winner
-                                  # (docs/MATCHING-BENCHMARK.md): best recall@1 + separation,
-                                  # judge 4.53, ~45× cheaper than glm-5-2 pairwise
-                                  # (~$0.28/100 attendees at 0731 pricing, batched K=10).
+model = "deepseek-v4-1-flash-1214"  # current build of the DeepSeek Flash line. The
+                                  # benchmark (docs/MATCHING-BENCHMARK.md: 0423 won on
+                                  # recall@1 + separation, judge 4.53, ~45× cheaper than
+                                  # glm-5-2 pairwise; ~$0.28/100 attendees at 0731
+                                  # pricing, batched K=10) has not been re-run on it.
 # Venice deprecated the benchmarked `deepseek-v4-flash` (0423) on 2026-08-14 with
 # autoRemap:false — i.e. it does not silently redirect, the id just stops existing —
 # naming `deepseek-v4-flash-0731` as the replacement. Re-benchmarked before the swap
@@ -96,7 +97,7 @@ require_private = false
 #
 # BEFORE YOU ENABLE IT, three things change:
 #  1. PRIVACY. `jev-latest` is Venice `anonymized`, NOT `private` — unlike
-#     deepseek-v4-flash-0731. Attendee profile text leaves the private tier and the
+#     deepseek-v4-1-flash-1214. Attendee profile text leaves the private tier and the
 #     public 31611 announcement will advertise `match_score: non-private`. Startup
 #     FAILS unless you accept that with require_private = false below.
 #  2. RE-SCORING. Enabling this changes every pair's inputs hash, so the next

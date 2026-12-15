@@ -13,6 +13,7 @@ export interface GroupContext {
     confirmedTranscriptHash: Uint8Array;
     extensions: GroupContextExtension[];
 }
+/** @public */
 export declare const groupContextEncoder: Encoder<GroupContext>;
 export declare const groupContextDecoder: Decoder<GroupContext>;
 export declare function extractEpochSecret(context: GroupContext, joinerSecret: Uint8Array, kdf: Kdf, pskSecret?: Uint8Array): Promise<Uint8Array<ArrayBufferLike>>;

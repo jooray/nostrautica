@@ -77,7 +77,7 @@ export async function makeNobleSignatureImpl(alg) {
                 };
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.", { cause: err });
             }
         }
         case "Ed448":
@@ -97,7 +97,7 @@ export async function makeNobleSignatureImpl(alg) {
                 };
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "P256":
             try {
@@ -116,7 +116,7 @@ export async function makeNobleSignatureImpl(alg) {
                 };
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "P384":
             try {
@@ -135,7 +135,7 @@ export async function makeNobleSignatureImpl(alg) {
                 };
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "P521":
             try {
@@ -154,7 +154,7 @@ export async function makeNobleSignatureImpl(alg) {
                 };
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@noble/curves' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "ML-DSA-87":
             try {
@@ -173,7 +173,45 @@ export async function makeNobleSignatureImpl(alg) {
                 };
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@noble/post-quantum' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@noble/post-quantum' is not installed. Please install it to use this feature.", { cause: err });
+            }
+        case "ML-DSA-65":
+            try {
+                const { ml_dsa65 } = await import("@noble/post-quantum/ml-dsa.js");
+                return {
+                    async sign(signKey, message) {
+                        return ml_dsa65.sign(message, signKey);
+                    },
+                    async verify(publicKey, message, signature) {
+                        return ml_dsa65.verify(signature, message, publicKey);
+                    },
+                    async keygen() {
+                        const keys = ml_dsa65.keygen(crypto.getRandomValues(new Uint8Array(32)));
+                        return { signKey: keys.secretKey, publicKey: keys.publicKey };
+                    },
+                };
+            }
+            catch (err) {
+                throw new DependencyError("Optional dependency '@noble/post-quantum' is not installed. Please install it to use this feature.", { cause: err });
+            }
+        case "ML-DSA-44":
+            try {
+                const { ml_dsa44 } = await import("@noble/post-quantum/ml-dsa.js");
+                return {
+                    async sign(signKey, message) {
+                        return ml_dsa44.sign(message, signKey);
+                    },
+                    async verify(publicKey, message, signature) {
+                        return ml_dsa44.verify(signature, message, publicKey);
+                    },
+                    async keygen() {
+                        const keys = ml_dsa44.keygen(crypto.getRandomValues(new Uint8Array(32)));
+                        return { signKey: keys.secretKey, publicKey: keys.publicKey };
+                    },
+                };
+            }
+            catch (err) {
+                throw new DependencyError("Optional dependency '@noble/post-quantum' is not installed. Please install it to use this feature.", { cause: err });
             }
     }
 }

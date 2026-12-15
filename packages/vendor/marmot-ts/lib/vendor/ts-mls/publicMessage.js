@@ -1,7 +1,7 @@
 import { flatMapDecoder, mapDecoder, mapDecoders, succeedDecoder } from "./codec/tlsDecoder.js";
 import { contramapBufferEncoders, encVoid } from "./codec/tlsEncoder.js";
 import { varLenDataDecoder, varLenDataEncoder } from "./codec/variableLength.js";
-import { isDefaultExtension } from "./extension.js";
+import { findExtension } from "./extension.js";
 import { framedContentDecoder, framedContentAuthDataDecoder, framedContentEncoder, framedContentAuthDataEncoder, } from "./framedContent.js";
 import { ValidationError } from "./mlsError.js";
 import { defaultProposalTypes } from "./defaultProposalType.js";
@@ -67,6 +67,5 @@ export function findSignaturePublicKey(ratchetTree, groupContext, framedContent)
     }
 }
 function senderFromExtension(extensions, senderIndex) {
-    return extensions.find((ex) => isDefaultExtension(ex) && ex.extensionType === defaultExtensionTypes.external_senders)
-        ?.extensionData[senderIndex];
+    return findExtension(defaultExtensionTypes.external_senders, extensions)?.[senderIndex];
 }

@@ -24,13 +24,6 @@ export declare function isLifetimeValid(lifetime: Lifetime): boolean;
  */
 export declare function createDefaultKeyPackageLifetime(): Lifetime;
 /**
- * Creates a lifetime with a 3-month expiration from the current time.
- *
- * @deprecated Use {@link createDefaultKeyPackageLifetime} instead.
- * @returns A lifetime object with notBefore set to current time and notAfter set to 3 months from now
- */
-export declare function createThreeMonthLifetime(): Lifetime;
-/**
  * Checks whether a lifetime's range is within the ≤7,261,200 s (84 days + 1h)
  * cap (D-08). This is a strict check — no grace is applied to the range
  * itself (only to the current-check, see {@link isLifetimeCurrentWithGrace}).

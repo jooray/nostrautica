@@ -65,18 +65,21 @@ export function determineLength(data, offset = 0) {
     else if (prefix === 1) {
         if (offset + 2 > data.length)
             throw new CodecError("Incomplete 2-byte length");
-        return { length: ((firstByte & 0b00111111) << 8) | data[offset + 1], lengthFieldSize: 2 };
+        const length = ((firstByte & 0b00111111) << 8) | data[offset + 1];
+        if (length < 64)
+            throw new CodecError("Non-minimal 2-byte length");
+        return { length, lengthFieldSize: 2 };
     }
     else if (prefix === 2) {
         if (offset + 4 > data.length)
             throw new CodecError("Incomplete 4-byte length");
-        return {
-            length: ((firstByte & 0b00111111) << 24) |
-                (data[offset + 1] << 16) |
-                (data[offset + 2] << 8) |
-                data[offset + 3],
-            lengthFieldSize: 4,
-        };
+        const length = ((firstByte & 0b00111111) << 24) |
+            (data[offset + 1] << 16) |
+            (data[offset + 2] << 8) |
+            data[offset + 3];
+        if (length < 16384)
+            throw new CodecError("Non-minimal 4-byte length");
+        return { length, lengthFieldSize: 4 };
     }
     else {
         throw new CodecError("8-byte length not supported in this implementation");
@@ -91,7 +94,6 @@ export const varLenDataDecoder = (buf, offset) => {
     if (offset + totalBytes > buf.length) {
         throw new CodecError("Data length exceeds buffer");
     }
-    //todo maybe use slice?
     const data = buf.subarray(offset + lengthFieldSize, offset + totalBytes);
     return [data, totalBytes];
 };

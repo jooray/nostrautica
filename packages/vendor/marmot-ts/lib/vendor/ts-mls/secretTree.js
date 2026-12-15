@@ -8,8 +8,13 @@ import { InternalError, ValidationError } from "./mlsError.js";
 import { root, right, left, toLeafIndex, leafToNodeIndex, parent } from "./treemath.js";
 const _leftBytes = new TextEncoder().encode("left");
 const _rightBytes = new TextEncoder().encode("right");
-const generationSecretEncoder = contramapBufferEncoders([varLenDataEncoder, uint32Encoder, numberRecordEncoder(uint32Encoder, varLenDataEncoder)], (gs) => [gs.secret, gs.generation, gs.unusedGenerations]);
-const generationSecretDecoder = mapDecoders([varLenDataDecoder, uint32Decoder, numberRecordDecoder(uint32Decoder, varLenDataDecoder)], (secret, generation, unusedGenerations) => ({
+const keyAndNonceEncoder = contramapBufferEncoders([varLenDataEncoder, varLenDataEncoder], ({ key, nonce }) => [key, nonce]);
+const keyAndNonceDecoder = mapDecoders([varLenDataDecoder, varLenDataDecoder], (key, nonce) => ({
+    key,
+    nonce,
+}));
+const generationSecretEncoder = contramapBufferEncoders([varLenDataEncoder, uint32Encoder, numberRecordEncoder(uint32Encoder, keyAndNonceEncoder)], (gs) => [gs.secret, gs.generation, gs.unusedGenerations]);
+const generationSecretDecoder = mapDecoders([varLenDataDecoder, uint32Decoder, numberRecordDecoder(uint32Decoder, keyAndNonceDecoder)], (secret, generation, unusedGenerations) => ({
     secret,
     generation,
     unusedGenerations,
@@ -34,10 +39,10 @@ export function appendSecretTreeValues(tree, out) {
         out.push(node.application.secret);
         out.push(node.handshake.secret);
         for (const gen of Object.values(node.application.unusedGenerations)) {
-            out.push(gen);
+            out.push(gen.key, gen.nonce);
         }
         for (const gen of Object.values(node.handshake.unusedGenerations)) {
-            out.push(gen);
+            out.push(gen.key, gen.nonce);
         }
     }
     for (const node of Object.values(tree.intermediateNodes)) {
@@ -99,16 +104,17 @@ async function deriveNonce(secret, generation, cs) {
 async function deriveKey(secret, generation, cs) {
     return await deriveTreeSecret(secret, "key", generation, cs.hpke.keyLength, cs.kdf);
 }
-async function ratchetUntil(current, desiredGen, config, kdf) {
+async function ratchetUntil(current, desiredGen, config, cs) {
     const generationDifference = desiredGen - current.generation;
     if (generationDifference > config.maximumForwardRatchetSteps)
         throw new ValidationError("Desired generation too far in the future");
     const consumed = [];
     let result = { ...current };
     for (let i = 0; i < generationDifference; i++) {
-        const nextSecret = await deriveTreeSecret(result.secret, "secret", result.generation, kdf.size, kdf);
-        const [updated, old] = updateUnusedGenerations(result, config.retainKeysForGenerations);
-        consumed.push(...old);
+        const nextSecret = await deriveTreeSecret(result.secret, "secret", result.generation, cs.kdf.size, cs.kdf);
+        const keyAndNonce = await createKeyAndNonce(result.secret, result.generation, cs);
+        const [updated, old] = updateUnusedGenerations(result, keyAndNonce, config.retainKeysForGenerations);
+        consumed.push(result.secret, ...old);
         result = {
             secret: nextSecret,
             generation: result.generation + 1,
@@ -117,8 +123,8 @@ async function ratchetUntil(current, desiredGen, config, kdf) {
     }
     return [result, consumed];
 }
-function updateUnusedGenerations(s, retainGenerationsMax) {
-    const withNew = { ...s.unusedGenerations, [s.generation]: s.secret };
+function updateUnusedGenerations(s, keyAndNonce, retainGenerationsMax) {
+    const withNew = { ...s.unusedGenerations, [s.generation]: keyAndNonce };
     const generations = Object.keys(withNew);
     const result = generations.length >= retainGenerationsMax ? removeOldGenerations(withNew, retainGenerationsMax) : [withNew, []];
     return result;
@@ -133,7 +139,7 @@ function removeOldGenerations(unusedGenerations, max) {
     for (const [n, gen] of generations.entries()) {
         const value = unusedGenerations[gen];
         if (n < cutoff) {
-            consumed.push(value);
+            consumed.push(value.key, value.nonce);
         }
         else {
             record[gen] = value;
@@ -141,8 +147,9 @@ function removeOldGenerations(unusedGenerations, max) {
     }
     return [record, consumed];
 }
-async function derivePrivateMessageNonce(secret, generation, reuseGuard, cs) {
-    const nonce = await deriveNonce(secret, generation, cs);
+function applyReuseGuard(baseNonce, reuseGuard) {
+    //copy here so that the existing nonce isn't modified in place
+    const nonce = baseNonce.slice();
     if (nonce.length >= 4 && reuseGuard.length >= 4) {
         for (let i = 0; i < 4; i++) {
             nonce[i] ^= reuseGuard[i];
@@ -161,14 +168,13 @@ export async function ratchetToGeneration(tree, senderData, contentType, config,
     if (ratchet.generation > senderData.generation) {
         const desired = ratchet.unusedGenerations[senderData.generation];
         if (desired !== undefined) {
-            const { [senderData.generation]: consumedValue, ...removedDesiredGen } = ratchet.unusedGenerations;
+            const { [senderData.generation]: _, ...removedDesiredGen } = ratchet.unusedGenerations;
             const ratchetState = { ...ratchet, unusedGenerations: removedDesiredGen };
-            const consumed = consumedValue ? [...consumedSecrets, consumedValue] : consumedSecrets;
-            return await createRatchetResultWithSecret(node, nodeIndex, desired, senderData.generation, senderData.reuseGuard, updatedTree, contentType, consumed, cs, ratchetState);
+            return createRatchetResultWithKeys(node, nodeIndex, desired, senderData.generation, senderData.reuseGuard, updatedTree, contentType, consumedSecrets, ratchetState);
         }
         throw new ValidationError("Desired gen in the past");
     }
-    const [currentSecret, consumed] = await ratchetUntil(ratchetForContentType(node, contentType), senderData.generation, config, cs.kdf);
+    const [currentSecret, consumed] = await ratchetUntil(ratchetForContentType(node, contentType), senderData.generation, config, cs);
     return createRatchetResult(node, index, currentSecret, senderData.reuseGuard, updatedTree, contentType, [...consumed, ...consumedSecrets], cs);
 }
 export async function consumeRatchet(tree, index, contentType, cs) {
@@ -203,10 +209,11 @@ async function updateTreeWithLeafSecret(tree, index, nodeIndex, cs) {
 async function createRatchetResult(node, index, currentSecret, reuseGuard, tree, contentType, consumed, cs) {
     const nextSecret = await deriveTreeSecret(currentSecret.secret, "secret", currentSecret.generation, cs.kdf.size, cs.kdf);
     const ratchetState = { ...currentSecret, secret: nextSecret, generation: currentSecret.generation + 1 };
-    return await createRatchetResultWithSecret(node, leafToNodeIndex(index), currentSecret.secret, currentSecret.generation, reuseGuard, tree, contentType, consumed, cs, ratchetState);
+    return createRatchetResultWithKeys(node, leafToNodeIndex(index), await createKeyAndNonce(currentSecret.secret, currentSecret.generation, cs), currentSecret.generation, reuseGuard, tree, contentType, [...consumed, currentSecret.secret], ratchetState);
 }
-async function createRatchetResultWithSecret(node, index, secret, generation, reuseGuard, tree, contentType, consumed, cs, ratchetState) {
-    const { nonce, key } = await createKeyAndNonce(secret, generation, reuseGuard, cs);
+function createRatchetResultWithKeys(node, index, keys, generation, reuseGuard, tree, contentType, consumed, ratchetState) {
+    const { key } = keys;
+    const nonce = applyReuseGuard(keys.nonce, reuseGuard);
     const newNode = contentType === contentTypes.application
         ? { ...node, application: ratchetState }
         : { ...node, handshake: ratchetState };
@@ -220,12 +227,12 @@ async function createRatchetResultWithSecret(node, index, secret, generation, re
         nonce,
         key,
         newTree,
-        consumed: [...consumed, secret, key],
+        consumed: [...consumed, key, keys.nonce, nonce],
     };
 }
-async function createKeyAndNonce(secret, generation, reuseGuard, cs) {
+async function createKeyAndNonce(secret, generation, cs) {
     const key = await deriveKey(secret, generation, cs);
-    const nonce = await derivePrivateMessageNonce(secret, generation, reuseGuard, cs);
+    const nonce = await deriveNonce(secret, generation, cs);
     return { nonce, key };
 }
 function ratchetForContentType(node, contentType) {

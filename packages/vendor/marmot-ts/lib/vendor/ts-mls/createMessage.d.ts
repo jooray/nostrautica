@@ -1,8 +1,8 @@
 import { ClientState } from "./clientState.js";
-import { LeafNodeExtension } from "./extension.js";
 import { MlsFramedMessage } from "./message.js";
 import { Proposal } from "./proposal.js";
 import type { MlsContext } from "./mlsContext.js";
+import { LeafNodePatch } from "./leafNodePatch.js";
 /** @public */
 export interface CreateMessageResult {
     newState: ClientState;
@@ -52,7 +52,7 @@ export declare function createUpdateProposal(params: {
     state: ClientState;
     wireAsPublicMessage?: boolean;
     authenticatedData?: Uint8Array;
-    leafNodeExtensions?: LeafNodeExtension[];
+    leafNodePatch?: LeafNodePatch;
 }): Promise<CreateUpdateProposalResult>;
 /** @public */
 export declare function createApplicationMessage(params: {

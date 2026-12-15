@@ -55,5 +55,3 @@ export declare function deserializeApplicationData(data: Uint8Array): Rumor;
  * @throws if decode/id verification fails or the author does not match the sender
  */
 export declare function verifyApplicationRumorAuthorship(data: Uint8Array, senderPubkeyHex: string): Rumor;
-/** @deprecated Kept for internal compatibility. Prefer `deserializeApplicationData`. */
-export declare const deserializeApplicationRumor: typeof deserializeApplicationData;

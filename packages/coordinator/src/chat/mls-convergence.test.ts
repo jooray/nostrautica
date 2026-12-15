@@ -17,7 +17,7 @@ import type { NostrNetworkInterface, PublishResponse, Subscribable } from "@inte
 import { getEpoch, getNostrGroupIdHex, getPubkeyLeafNodes, deserializeApplicationData } from "@internet-privacy/marmot-ts/core";
 import { Proposals, createChatRumor, createApplicationMessageIntent } from "@internet-privacy/marmot-ts/client";
 import { Store } from "../store/db.js";
-import { makeMarmotStores, sqliteStore, pendingPublicationKvKey, retainedCommitOf } from "./stores.js";
+import { makeMarmotDatabase, decodeValue, encodeValue, retainedCommitOf } from "./stores.js";
 import { makeCoordinatorSigner } from "./signer.js";
 import { createMarmotClientMls, type MarmotClientMls } from "./mls.js";
 import { makeChatNetwork, type ChatNetworkTransport } from "./network.js";
@@ -104,14 +104,10 @@ class SilentRelay {
 }
 
 function memberClient(sk: Uint8Array, network: NostrNetworkInterface): MarmotClient {
-  const stores = makeMarmotStores(new Store(":memory:", sk));
   return new MarmotClient({
     signer: makeCoordinatorSigner(sk) as never,
     network,
-    groupStateStore: stores.groupStateStore,
-    keyPackageStore: stores.keyPackageStore,
-    inviteStore: stores.inviteStore,
-    rewindStore: stores.rewindStore,
+    database: makeMarmotDatabase(new Store(":memory:", sk)),
     clientId: "d".repeat(64),
   });
 }
@@ -528,7 +524,8 @@ describe("loading a group whose pending-publication record will not restore (aud
     const relay = new SilentRelay();
     const room = await roomWithMember(relay);
     const gid = room.ids.mlsGroupIdHex;
-    const key = pendingPublicationKvKey(gid);
+    const pubNs = `v10:g:${gid}:publication`;
+    const key = `${gid}/pending-publication/v10`;
     const start = await room.coordEpoch();
     const before = relay.query({ kinds: [445] }).length;
     relay.silent = true;
@@ -538,15 +535,17 @@ describe("loading a group whose pending-publication record will not restore (aud
     expect(retained.relays).toEqual([RELAY]);
     if (!opts.stored) relay.events = relay.events.filter((e) => e.id !== retained.eventId);
     // Damage it (a format change, a partial write) so marmot's own read refuses it.
-    const rewind = sqliteStore<Uint8Array>(room.coordStore, "rewind");
-    const record = JSON.parse(new TextDecoder().decode((await rewind.getItem(key))!));
-    const damaged = opts.nameless ? { version: 9 } : { ...record, version: 9 };
-    await rewind.setItem(key, new TextEncoder().encode(JSON.stringify(damaged)));
-    const damagedRow = room.coordStore.marmotKvGet("rewind", key);
+    const rawPub = room.coordStore.marmotKvGet(pubNs, "publication")!;
+    const record = decodeValue<Record<string, unknown>>(rawPub);
+    const damaged = opts.nameless
+      ? { kind: "unknown" }
+      : { ...record, pendingKind: "unknown" };
+    room.coordStore.marmotKvSet(pubNs, "publication", encodeValue(damaged));
+    const damagedRow = room.coordStore.marmotKvGet(pubNs, "publication");
     await room.follow(); // the member reads whatever the relay has
     const commits = relay.query({ kinds: [445] }).length;
     expect(commits).toBe(before + (opts.stored ? 1 : 0));
-    return { relay, room, gid, key, start, commits, retained, damagedRow };
+    return { relay, room, gid, pubNs, key, start, commits, retained, damagedRow };
   }
 
   /** The coordinator restarted, with a relay lookup that answers as scripted. */
@@ -578,7 +577,7 @@ describe("loading a group whose pending-publication record will not restore (aud
 
   /** The group stays blocked: record untouched, and nothing new reaches the relay. */
   async function expectBlocked(b: Awaited<ReturnType<typeof blockedRoom>>, mls: MarmotClientMls) {
-    expect(b.room.coordStore.marmotKvGet("rewind", b.key)).toBe(b.damagedRow);
+    expect(b.room.coordStore.marmotKvGet(b.pubNs, "publication")).toBe(b.damagedRow);
     expect(b.room.coordStore.marmotKvKeys("pending-publication-bak")).toEqual([]);
     await expect(mls.setAvatar(b.gid, "https://img.example.com/y.png")).rejects.toThrow();
     expect(b.relay.query({ kinds: [445] }).length).toBe(b.commits); // no competing commit
@@ -639,7 +638,7 @@ describe("loading a group whose pending-publication record will not restore (aud
       expect(getEpoch(b.room.group.state as never)).toBe(b.start); // nobody has the lost commit
       const r = await restart(b, (id) => ({ found: b.relay.events.some((e) => e.id === id), unanswered: [] }));
       expect(r.status).toBe("current");
-      expect(b.room.coordStore.marmotKvGet("rewind", b.key)).toBeUndefined();
+      expect(b.room.coordStore.marmotKvGet(b.pubNs, "publication")).toBeUndefined();
       const [backup] = b.room.coordStore.marmotKvKeys("pending-publication-bak");
       expect(backup!.startsWith(`${b.key}.bak.`)).toBe(true);
       expect(b.room.coordStore.marmotKvGet("pending-publication-bak", backup!)).toBe(b.damagedRow);

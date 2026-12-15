@@ -4,6 +4,7 @@ import { CiphersuiteName } from "./crypto/ciphersuite.js";
 import { CryptoProvider } from "./crypto/provider.js";
 import { GroupContextExtension } from "./extension.js";
 import { KeyPackage, PrivateKeyPackage } from "./keyPackage.js";
+import { LeafNodePatch } from "./leafNodePatch.js";
 import { ProtocolVersionName } from "./protocolVersion.js";
 import { RatchetTree } from "./ratchetTree.js";
 import { Welcome } from "./welcome.js";
@@ -30,6 +31,7 @@ export declare function reinitCreateNewGroup(params: {
     provider?: CryptoProvider;
     ratchetTreeExtension?: boolean;
     wireAsPublicMessage?: boolean;
+    leafNodePatch?: LeafNodePatch;
 }): Promise<CreateCommitResult>;
 /** @public */
 export declare function branchGroup(params: {
@@ -39,8 +41,10 @@ export declare function branchGroup(params: {
     privateKeyPackage: PrivateKeyPackage;
     memberKeyPackages: KeyPackage[];
     newGroupId: Uint8Array;
+    extensions?: GroupContextExtension[];
     ratchetTreeExtension?: boolean;
     wireAsPublicMessage?: boolean;
+    leafNodePatch?: LeafNodePatch;
 }): Promise<CreateCommitResult>;
 /** @public */
 export declare function joinGroupFromBranch(params: {

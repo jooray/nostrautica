@@ -1,77 +1,34 @@
 /** @module @category Engine */
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-export function disbandTombstoneKey(groupIdHex) {
-    return `${groupIdHex}/disband/terminal`;
-}
-export function disbandTerminalIntentKey(groupIdHex) {
-    return `${groupIdHex}/disband/intent/v1`;
-}
-export function encodeDisbandTerminalIntent(intent) {
-    return new TextEncoder().encode(JSON.stringify({
-        version: 1,
-        tombstone: JSON.parse(new TextDecoder().decode(encodeDisbandTombstone(intent.tombstone))),
-        registryState: bytesToHex(intent.registryState),
-    }));
-}
-export function decodeDisbandTerminalIntent(data) {
-    const record = JSON.parse(new TextDecoder().decode(data));
-    if (record?.version !== 1 ||
-        typeof record.registryState !== "string" ||
-        !record.registryState.length)
-        throw new Error("Invalid disband terminal intent");
-    return {
-        tombstone: decodeDisbandTombstone(new TextEncoder().encode(JSON.stringify(record.tombstone))),
-        registryState: hexToBytes(record.registryState),
-    };
-}
-/** Non-secret, scrubbed MLS shell used only to construct the terminal facade. */
-export function disbandRegistryStateKey(groupIdHex) {
-    return `${groupIdHex}/disband/registry-state`;
-}
-export function encodeDisbandTombstone(tombstone) {
+/** The persisted form of a tombstone; throws when the tombstone is invalid. */
+export function toStoredDisbandTombstone(tombstone) {
     validateTombstone(tombstone);
-    const stored = {
-        version: 1,
-        groupId: bytesToHex(tombstone.groupId),
+    return {
         selectedEpoch: tombstone.selectedEpoch,
         commitDigest: bytesToHex(tombstone.commitDigest),
         actorPubkey: tombstone.actorPubkey,
         notificationState: tombstone.notificationState,
     };
-    return new TextEncoder().encode(JSON.stringify(stored));
 }
-export function decodeDisbandTombstone(data) {
-    let value;
-    try {
-        value = JSON.parse(new TextDecoder().decode(data));
-    }
-    catch {
-        throw new Error("Invalid disband tombstone encoding");
-    }
+/** Validates a persisted tombstone of the group `groupId`; throws when malformed. */
+export function fromStoredDisbandTombstone(value, groupId) {
     if (!value || typeof value !== "object")
         throw new Error("Invalid disband tombstone record");
     const record = value;
-    if (record.version !== 1 ||
-        typeof record.groupId !== "string" ||
-        typeof record.selectedEpoch !== "number" ||
+    if (typeof record.selectedEpoch !== "number" ||
         typeof record.commitDigest !== "string" ||
+        !/^[0-9a-f]{64}$/.test(record.commitDigest) ||
         typeof record.actorPubkey !== "string" ||
         (record.notificationState !== "pending" &&
             record.notificationState !== "delivered"))
         throw new Error("Invalid disband tombstone record");
-    let tombstone;
-    try {
-        tombstone = {
-            groupId: hexToBytes(record.groupId),
-            selectedEpoch: record.selectedEpoch,
-            commitDigest: hexToBytes(record.commitDigest),
-            actorPubkey: record.actorPubkey,
-            notificationState: record.notificationState,
-        };
-    }
-    catch {
-        throw new Error("Invalid disband tombstone record");
-    }
+    const tombstone = {
+        groupId: groupId.slice(),
+        selectedEpoch: record.selectedEpoch,
+        commitDigest: hexToBytes(record.commitDigest),
+        actorPubkey: record.actorPubkey,
+        notificationState: record.notificationState,
+    };
     validateTombstone(tombstone);
     return tombstone;
 }

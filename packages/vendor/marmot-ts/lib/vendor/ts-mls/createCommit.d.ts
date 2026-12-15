@@ -12,12 +12,16 @@ import { LeafIndex, NodeIndex } from "./treemath.js";
 import { UpdatePath } from "./updatePath.js";
 import { GroupInfoExtension } from "./extension.js";
 import { MlsContext } from "./mlsContext.js";
+import { LeafNodePatch } from "./leafNodePatch.js";
+import { PskId } from "./presharedkey.js";
 /** @public */
 export interface CreateCommitResult {
     newState: ClientState;
     welcome: MlsWelcomeMessage | undefined;
     commit: MlsFramedMessage;
     consumed: Uint8Array[];
+    newStateOnReject: ClientState;
+    consumedOnReject: Uint8Array[];
 }
 /** @public */
 export interface CreateCommitOptions {
@@ -26,6 +30,7 @@ export interface CreateCommitOptions {
     ratchetTreeExtension?: boolean;
     groupInfoExtensions?: GroupInfoExtension[];
     authenticatedData?: Uint8Array;
+    leafNodePatch?: LeafNodePatch;
 }
 /** @public */
 export interface CreateCommitParams extends CreateCommitOptions {
@@ -54,6 +59,7 @@ export declare function joinGroupExternal(params: {
     resync: boolean;
     tree?: RatchetTree;
     authenticatedData?: Uint8Array;
+    psks?: PskId[];
 }): Promise<{
     commit: MlsPublicMessage;
     newState: ClientState;

@@ -16,17 +16,20 @@ import type { GroupHistoryTree } from "../../engine/history-tree.js";
 import type { IngestionPoolOptions } from "../../engine/ingestion-pool.js";
 import type { RetainedHistoryStore } from "../../engine/retained-store.js";
 import type { DisbandFailureReason, DisbandRequest } from "../../engine/disband-request.js";
+import { type CommitHistoryEntry } from "./commit-history.js";
 import { type ForkTreeView } from "./fork-tree-view.js";
-import type { GenericKeyValueStore } from "../../utils/key-value.js";
-import { type MarmotGroupInfo, type SerializedClientState } from "../../core/client-state.js";
+import type { MarmotGroupDatabase } from "../storage/database/types.js";
+import { type MarmotGroupInfo } from "../../core/client-state.js";
 import { type KeyPackageEligibility } from "../../core/key-package-eligibility.js";
 import { GroupRuntime } from "../runtime/group-runtime.js";
 import type { GroupPublishResult, GroupSessionSendIntent } from "../session/group-effects.js";
-import { GroupSession, type DispositionedIngestResult, type GroupSessionHistory, type ProposalBuilder } from "../session/group-session.js";
+import { GroupSession, type DispositionedIngestResult, type ProposalBuilder } from "../session/group-session.js";
 import { NostrNetworkInterface, PublishResponse } from "../nostr-interface.js";
 import { GroupImageService } from "./group-image-service.js";
+import type { MediaCacheStore } from "../media/store.js";
 import type { WelcomeDeliveryOutcome, WelcomeRecipient } from "../transport/nostr/welcome-delivery.js";
-import { GroupMediaService, type EncryptMediaMetadata } from "./group-media-service.js";
+import { GroupMediaService, type DecryptedMedia, type EncryptMediaMetadata } from "./group-media-service.js";
+import type { AsyncRumorStore } from "applesauce-core/event-store";
 export { createAdminCommitPolicyCallback } from "../../engine/admin-policy.js";
 export type { ProposalAction, ProposalContext } from "../../engine/types.js";
 /** An error that is thrown when a group has no relays available to send messages. */
@@ -96,7 +99,7 @@ export type DisbandResult = {
     reason: DisbandFailureReason;
 } | {
     kind: "rejected";
-    reason: "notEnabled" | "legality";
+    reason: "notEnabled" | "notAdmin" | "legality";
     error: string;
 } | {
     kind: "publishFailed";
@@ -117,66 +120,17 @@ export declare function selectFairQueuedStateIntent(queue: readonly {
         kind: string;
     };
 }[], settledQueueLength: number): number | undefined;
-/**
- * The minimum interface for a group to store them MLS messages
- * Implementations should extend this with methods for querying and loading stored messages
- */
-export interface BaseGroupHistory extends GroupSessionHistory {
-    /** Saves a new application message to the group history */
-    saveMessage(message: Uint8Array): Promise<void>;
-    /** Purge the group history, called when group is destroyed */
-    purgeMessages(): Promise<void>;
-}
-/** Shape of the stored media in a {@link BaseGroupMedia} implementation */
-export type StoredMedia = {
-    /** Plaintext (decrypted) file bytes. */
-    data: Uint8Array;
-    /** The full encrypted-media-v2 attachment metadata associated with this blob. */
-    attachment: MediaAttachment;
-};
-/** A factory function that creates a {@link BaseGroupHistory} instance for a group id */
-export type GroupHistoryFactory<THistory extends BaseGroupHistory | undefined = undefined> = (groupId: Uint8Array) => THistory;
-/** The minimal implementation of a group media store */
-export interface BaseGroupMedia {
-    /** Adds a new media entry to the group media store */
-    addMedia(sha256: string, entry: StoredMedia): Promise<void>;
-    /** Retrieves a media entry from the group media store */
-    getMedia(sha256: string): Promise<StoredMedia | null>;
-    /** Removes a media entry from the group media store */
-    removeMedia(sha256: string): Promise<void>;
-    /** Lists all media entries in the group media store */
-    listMedia(): Promise<MediaAttachment[]>;
-    /** Clears all media entries from the group media store */
-    clearMedia(): Promise<void>;
-}
-/** A factory function that creates a {@link BaseGroupHistory} instance for a group id */
-export type GroupMediaFactory<TMedia extends BaseGroupMedia | undefined = undefined> = (groupId: Uint8Array) => TMedia;
-export type MarmotGroupOptions<THistory extends BaseGroupHistory | undefined = undefined, TMedia extends BaseGroupMedia | undefined = undefined> = {
-    /** The key-value backend where serialized group state bytes are persisted */
-    store: GenericKeyValueStore<SerializedClientState>;
-    /** Durable group lifecycle request and terminal record backend. */
-    lifecycleStore?: GenericKeyValueStore<Uint8Array>;
+export type MarmotGroupOptions = {
+    /** This group's own database: protocol state, fork history and messages. */
+    database: MarmotGroupDatabase;
+    /** Permanently deletes this group's database when the group is destroyed. */
+    dropDatabase?: () => Promise<void>;
     /**
-     * Dedicated backend for the rewind-history blob (one entry per group). When
-     * provided, the convergence rewind window survives a restart. Optional —
-     * omitted means rewind history is in-memory only (legacy behavior).
+     * The client's media cache, holding the current group image.
+     *
+     * @internal
      */
-    rewindStore?: GenericKeyValueStore<Uint8Array>;
-    /**
-     * Persisted removed-inactive marker (D-12,
-     * `protocol-core/member-departure.md` "Realizing removal"): a sibling
-     * store using a separate `${groupId}/removed` namespace on the same durable
-     * backend as {@link store}, that records
-     * whether this group's involuntary removal has already been realized
-     * (marker set) so realization survives a restart — without a full
-     * `ClientState` deserialize just to check. Deliberately NOT a field grafted
-     * onto the serialized `ClientState`: `ClientState` stays exactly what
-     * ts-mls produces, and the marker is independently readable/clearable
-     * (cleared by the session after validated durable exact-anchor recovery).
-     * When omitted, realization degrades to in-memory-only — it still
-     * fires exactly once per process, but does not survive a restart.
-     */
-    removedMarkerStore?: GenericKeyValueStore<boolean>;
+    mediaStore?: MediaCacheStore;
     /** The signer used for the clients identity */
     signer: EventSigner;
     /** The ciphersuite implementation to use for the group */
@@ -198,16 +152,6 @@ export type MarmotGroupOptions<THistory extends BaseGroupHistory | undefined = u
      * undecryptable events held for retry). Defaults bound it.
      */
     ingestionPool?: IngestionPoolOptions;
-    /** Store for durable terminal transport-wrapper evidence. */
-    ingestStateStore?: GenericKeyValueStore<Uint8Array>;
-    /** The storage interface for the groups application message history (optional) */
-    history?: THistory | GroupHistoryFactory<THistory>;
-    /**
-     * Backend (or pre-wrapped store) for the plaintext blob cache used by
-     * {@link MarmotGroup.decryptMedia}. Defaults to an in-memory cache when
-     * not provided.
-     */
-    media?: TMedia | GroupMediaFactory<TMedia>;
     /**
      * Injectable wall-clock (ms) for the convergence quiescence window (B5).
      * Defaults to `Date.now`; tests inject a fake clock for determinism.
@@ -230,15 +174,15 @@ export type MarmotGroupOptions<THistory extends BaseGroupHistory | undefined = u
      */
     retained?: RetainedHistoryStore;
     /**
-     * A full-fork history tree rehydrated from the `rewindStore` option on load. Set by
+     * A full-fork history tree rehydrated from storage on load. Set by
      * the internal loader (`GroupRegistry`); not part of the public construction API.
      */
     historyTree?: GroupHistoryTree;
 };
 /** Map of events that can be emitted by a MarmotGroup */
-export type MarmotGroupEvents<THistory extends BaseGroupHistory | undefined = any, TMedia extends BaseGroupMedia | undefined = any> = {
+export type MarmotGroupEvents = {
     /** Emitted synchronously after a distinct UI snapshot is installed. */
-    changed: (group: MarmotGroup<THistory, TMedia>) => void;
+    changed: (group: MarmotGroup) => void;
     /** Reconciled results from ingestion, history recovery, and settlement. */
     ingestResult: (result: DispositionedIngestResult) => void;
     /** Emitted when the group state is updated */
@@ -246,11 +190,11 @@ export type MarmotGroupEvents<THistory extends BaseGroupHistory | undefined = an
     /** Emitted when a new application message is received */
     applicationMessage: (message: Uint8Array) => void;
     /** Emitted when the group state is saved */
-    stateSaved: (group: MarmotGroup<THistory, TMedia>) => void;
+    stateSaved: (group: MarmotGroup) => void;
     /** Emitted once when in-memory resources and watchers are released. */
-    disposed: (group: MarmotGroup<THistory, TMedia>) => void;
+    disposed: (group: MarmotGroup) => void;
     /** Emitted when the group is destroyed */
-    destroyed: (group: MarmotGroup<THistory, TMedia>) => void;
+    destroyed: (group: MarmotGroup) => void;
     /**
      * Emitted when an inbound commit removed this member from the group — an
      * admin's involuntary Remove, or a peer committing this member's own
@@ -258,9 +202,9 @@ export type MarmotGroupEvents<THistory extends BaseGroupHistory | undefined = an
      * persisted, but the group can no longer send or decrypt); the application
      * decides when to call {@link MarmotGroup.destroy} to purge it.
      */
-    removed: (group: MarmotGroup<THistory, TMedia>) => void;
+    removed: (group: MarmotGroup) => void;
     /** At-most-once callback attempt after its durable record, when storage exists. */
-    disbanded: (group: MarmotGroup<THistory, TMedia>, evidence: GroupDisbandedEvent) => void;
+    disbanded: (group: MarmotGroup, evidence: GroupDisbandedEvent) => void;
     /** Emitted when history persistence fails (best-effort, non-blocking) */
     historyError: (error: Error) => void;
     /**
@@ -269,13 +213,12 @@ export type MarmotGroupEvents<THistory extends BaseGroupHistory | undefined = an
      * unchanged (a superseded fork still adds nodes). Read {@link MarmotGroup.forkTreeView}
      * to re-render.
      */
-    historyChanged: (group: MarmotGroup<THistory, TMedia>) => void;
+    historyChanged: (group: MarmotGroup) => void;
 };
 /**
  * The main class for interacting with a MLS group
- * @template THistory - The type of the history store to use for the group, must implement the {@link BaseGroupHistory} interface. (Default is no history store)
  */
-export declare class MarmotGroup<THistory extends BaseGroupHistory | undefined = undefined, TMedia extends BaseGroupMedia | undefined = undefined> extends EventEmitter<MarmotGroupEvents<THistory, TMedia>> {
+export declare class MarmotGroup extends EventEmitter<MarmotGroupEvents> {
     #private;
     /** Synchronous current UI state; reference-stable until `changed` fires. */
     get snapshot(): MarmotGroupSnapshot;
@@ -286,33 +229,38 @@ export declare class MarmotGroup<THistory extends BaseGroupHistory | undefined =
         signal?: AbortSignal;
     }): AsyncGenerator<MarmotGroupSnapshot>;
     /** The key-value backend where serialized group state bytes are persisted */
-    readonly store: GenericKeyValueStore<SerializedClientState>;
+    /** This group's database. */
+    readonly database: MarmotGroupDatabase;
     /** The signer used for the clients identity */
     readonly signer: EventSigner;
     /** The ciphersuite implementation to use for the group */
     readonly ciphersuite: CiphersuiteImpl;
     /** The nostr relay pool to use for the group */
     readonly network: NostrNetworkInterface;
-    /** The storage interface for the groups application message history */
-    readonly history: THistory;
-    /** The storage interface for the groups media */
-    readonly media: TMedia;
-    /** Protocol state owner for this group. Prefer this over convenience methods. */
-    readonly session: GroupSession<THistory>;
-    /** Runtime publisher for driving session effects through transport. */
-    readonly runtime: GroupRuntime;
+    /** The group's decrypted application messages (rumors). */
+    readonly store: AsyncRumorStore;
+    get session(): GroupSession;
+    get runtime(): GroupRuntime;
     /** Optional media helper for group encrypted attachments. */
-    readonly mediaService: GroupMediaService<TMedia>;
+    readonly mediaService: GroupMediaService;
     /** Dedicated canonical group-image source and retrieval service. */
     readonly image: GroupImageService;
     /** Aborted when this facade is unloaded, terminal or destroyed. */
     get closedSignal(): AbortSignal;
+    /**
+     * Aborted when this facade is unloaded or destroyed, but not when the group
+     * is removed or disbanded: work on its stored history (media downloads)
+     * continues.
+     *
+     * @internal
+     */
+    get disposedSignal(): AbortSignal;
     private log;
-    on<T extends EventEmitter.EventNames<MarmotGroupEvents<THistory, TMedia>>>(event: T, fn: EventEmitter.EventListener<MarmotGroupEvents<THistory, TMedia>, T>, context?: unknown): this;
-    once<T extends EventEmitter.EventNames<MarmotGroupEvents<THistory, TMedia>>>(event: T, fn: EventEmitter.EventListener<MarmotGroupEvents<THistory, TMedia>, T>, context?: unknown): this;
-    removeListener<T extends EventEmitter.EventNames<MarmotGroupEvents<THistory, TMedia>>>(event: T, fn?: EventEmitter.EventListener<MarmotGroupEvents<THistory, TMedia>, T>, context?: unknown, once?: boolean): this;
-    off<T extends EventEmitter.EventNames<MarmotGroupEvents<THistory, TMedia>>>(event: T, fn?: EventEmitter.EventListener<MarmotGroupEvents<THistory, TMedia>, T>, context?: unknown, once?: boolean): this;
-    removeAllListeners(event?: EventEmitter.EventNames<MarmotGroupEvents<THistory, TMedia>>): this;
+    on<T extends EventEmitter.EventNames<MarmotGroupEvents>>(event: T, fn: EventEmitter.EventListener<MarmotGroupEvents, T>, context?: unknown): this;
+    once<T extends EventEmitter.EventNames<MarmotGroupEvents>>(event: T, fn: EventEmitter.EventListener<MarmotGroupEvents, T>, context?: unknown): this;
+    removeListener<T extends EventEmitter.EventNames<MarmotGroupEvents>>(event: T, fn?: EventEmitter.EventListener<MarmotGroupEvents, T>, context?: unknown, once?: boolean): this;
+    off<T extends EventEmitter.EventNames<MarmotGroupEvents>>(event: T, fn?: EventEmitter.EventListener<MarmotGroupEvents, T>, context?: unknown, once?: boolean): this;
+    removeAllListeners(event?: EventEmitter.EventNames<MarmotGroupEvents>): this;
     get id(): Uint8Array<ArrayBufferLike>;
     /** The group id as a hex string */
     idStr: string;
@@ -362,6 +310,15 @@ export declare class MarmotGroup<THistory extends BaseGroupHistory | undefined =
      * the node matching {@link state}). Computed on demand.
      */
     forkTreeView(): ForkTreeView;
+    /**
+     * The commit behind each epoch on the canonical history, oldest first: who
+     * committed it and what it changed (members added, removed or left, key
+     * updates, group metadata components). Reads only retained history, so it
+     * starts at the oldest epoch retention kept; that entry omits `changes`
+     * because the state before it is gone. Fields that cannot be resolved are
+     * omitted rather than guessed.
+     */
+    commitHistory(): Promise<CommitHistoryEntry[]>;
     /**
      * Group transport events received but not yet decrypted/processed into the
      * fork-history tree — the engine's ingestion pool (oldest-first). Normally
@@ -455,11 +412,22 @@ export declare class MarmotGroup<THistory extends BaseGroupHistory | undefined =
      * precondition always holds.
      */
     retryWelcome(pubkey: string): Promise<WelcomeDeliveryOutcome>;
-    constructor(state: ClientState, options: MarmotGroupOptions<THistory, TMedia>);
+    constructor(state: ClientState, options: MarmotGroupOptions);
+    /**
+     * Explicitly discards a removed copy's cryptographic history and installs a
+     * validated, newer Welcome. The facade, decrypted history and watchers survive.
+     * Welcome authentication/authorization belongs to the caller's tentative join.
+     * This is not repair-by-Welcome for an active copy (protocol-core/joining.md).
+     * @internal
+     */
+    rejoinFromWelcome(state: ClientState, options?: {
+        beforeAdopt?: () => Promise<void>;
+        adoptionId?: string;
+    }): Promise<void>;
     /** Creates a new {@link MarmotGroup} instance from a {@link ClientState} object */
-    static fromClientState<THistory extends BaseGroupHistory | undefined = undefined, TMedia extends BaseGroupMedia | undefined = undefined>(state: ClientState, options: Omit<MarmotGroupOptions<THistory, TMedia>, "ciphersuite"> & {
+    static fromClientState(state: ClientState, options: Omit<MarmotGroupOptions, "ciphersuite"> & {
         cryptoProvider?: CryptoProvider;
-    }): Promise<MarmotGroup<THistory, TMedia>>;
+    }): Promise<MarmotGroup>;
     /**
      * Realizes a persisted removal after the owning registry has attached its
      * forwarding listeners. This is idempotent across concurrent loads and
@@ -579,9 +547,10 @@ export declare class MarmotGroup<THistory extends BaseGroupHistory | undefined =
      *
      * Pass the authenticated sourceParent from the processed message or
      * session.mediaSourceForRumor(). Omission selects the current state only.
-     * Cached plaintext never bypasses ciphertext and metadata validation.
+     * Decrypts and verifies; caches nothing. `client.media.download()` uses the
+     * media secrets kept for each stored message instead of retained states.
      */
-    decryptMedia(encrypted: Uint8Array, attachment: MediaAttachment, sourceParent?: string): Promise<StoredMedia>;
+    decryptMedia(encrypted: Uint8Array, attachment: MediaAttachment, sourceParent?: string): Promise<DecryptedMedia>;
     /**
      * Releases in-memory resources without touching persisted state (B5): cancels
      * the settle-check timer and fails any queued outbound. Call on unload so a

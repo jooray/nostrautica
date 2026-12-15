@@ -49,6 +49,7 @@ export type AppliedForkResolution<TEnvelope> = {
         envelope: TEnvelope;
         message: MlsMessage;
         payload: Uint8Array;
+        expiration?: bigint;
         tag: string;
         epoch: number;
         commitDigest?: Uint8Array;
@@ -127,7 +128,7 @@ export interface IngestContext<TEnvelope> {
      * branch state, so a later rewind that abandons that branch can retract it
      * as `invalidated` (M7).
      */
-    recordDeliveredAppPayload(epoch: number, stateTag: string, envelope: TEnvelope, message: MlsMessage, payload: Uint8Array): void;
+    recordDeliveredAppPayload(epoch: number, stateTag: string, envelope: TEnvelope, message: MlsMessage, payload: Uint8Array, expiration?: bigint): void;
     /**
      * Records the {@link StateNotification}s derived from an accepted commit,
      * keyed by its `commitDigest` (D-10/D-11), so a later rewind that supersedes

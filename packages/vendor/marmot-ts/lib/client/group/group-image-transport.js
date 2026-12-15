@@ -1,9 +1,10 @@
 /** @module @category Client - Group Images */
-import { base64urlnopad } from "@scure/base";
+import { base64, base64urlnopad } from "@scure/base";
 import { finalizeEvent, verifyEvent, } from "applesauce-core/helpers/event";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { rejectNonRoutableHost } from "../../core/components/host-safety.js";
+import { encodeBlossomAuthorization, } from "./media-blob-transport.js";
 export class GroupImageRequestError extends Error {
     reason;
     constructor(reason) {
@@ -157,7 +158,12 @@ export function normalizeGroupImageEndpoint(value) {
         throw new GroupImageRequestError("contact-denied");
     }
 }
-export function createGroupImageUploadAuthorization(endpoint, metadata) {
+/**
+ * Sign the image-scoped upload authorization. `base64` (standard, padded) is
+ * what deployed Blossom servers decode; `base64url` (unpadded) is the BUD-11
+ * form for servers that only accept that.
+ */
+export function createGroupImageUploadAuthorization(endpoint, metadata, encoding = "base64") {
     endpoint = normalizeGroupImageEndpoint(endpoint);
     const now = Math.floor(Date.now() / 1000);
     const event = finalizeEvent({
@@ -171,7 +177,16 @@ export function createGroupImageUploadAuthorization(endpoint, metadata) {
             ["server", new URL(endpoint).hostname.toLowerCase()],
         ],
     }, metadata.imageUploadKey);
-    return `Nostr ${base64urlnopad.encode(new TextEncoder().encode(JSON.stringify(event)))}`;
+    return encodeBlossomAuthorization(event, encoding);
+}
+/** Strictly decode either canonical header encoding (padded base64 or unpadded base64url). */
+function decodeAuthorizationToken(token) {
+    try {
+        return base64.decode(token);
+    }
+    catch {
+        return base64urlnopad.decode(token);
+    }
 }
 /** Reject changed or broadened image credentials before any external contact. */
 export function validateGroupImageUploadRequest(request) {
@@ -192,9 +207,9 @@ export function validateGroupImageUploadRequest(request) {
             bytesToHex(sha256(request.body)) !== hash ||
             !authorization ||
             authorization.length > 8192 ||
-            !/^Nostr [A-Za-z0-9_-]+$/.test(authorization))
+            !/^Nostr (?:[A-Za-z0-9+/]+={0,2}|[A-Za-z0-9_-]+)$/.test(authorization))
             throw new Error();
-        const event = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(base64urlnopad.decode(authorization.slice(6))));
+        const event = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decodeAuthorizationToken(authorization.slice(6))));
         const now = Math.floor(Date.now() / 1000);
         const expiration = event.tags?.[1]?.[1];
         if (event.kind !== 24242 ||

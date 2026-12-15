@@ -1,15 +1,9 @@
 import { concatUint8Arrays, bytesToArrayBuffer } from "../../util/byteArray.js";
-import { CryptoError } from "../../mlsError.js";
 export async function makeGenericHpke(hpkealg, aead, cs) {
     return {
         async open(privateKey, kemOutput, ciphertext, info, aad) {
-            try {
-                const result = await cs.open({ recipientKey: privateKey, enc: bytesToArrayBuffer(kemOutput), info: bytesToArrayBuffer(info) }, bytesToArrayBuffer(ciphertext), aad ? bytesToArrayBuffer(aad) : new ArrayBuffer());
-                return new Uint8Array(result);
-            }
-            catch (e) {
-                throw new CryptoError(`${e}`);
-            }
+            const result = await cs.open({ recipientKey: privateKey, enc: bytesToArrayBuffer(kemOutput), info: bytesToArrayBuffer(info) }, bytesToArrayBuffer(ciphertext), aad ? bytesToArrayBuffer(aad) : new ArrayBuffer());
+            return new Uint8Array(result);
         },
         async seal(publicKey, plaintext, info, aad) {
             const result = await cs.seal({ recipientPublicKey: publicKey, info: bytesToArrayBuffer(info) }, bytesToArrayBuffer(plaintext), aad ? bytesToArrayBuffer(aad) : new ArrayBuffer());
@@ -26,35 +20,20 @@ export async function makeGenericHpke(hpkealg, aead, cs) {
             };
         },
         async importSecret(privateKey, exporterContext, kemOutput, length, info) {
-            try {
-                const context = await cs.createRecipientContext({
-                    recipientKey: privateKey,
-                    info: bytesToArrayBuffer(info),
-                    enc: bytesToArrayBuffer(kemOutput),
-                });
-                return new Uint8Array(await context.export(bytesToArrayBuffer(exporterContext), length));
-            }
-            catch (e) {
-                throw new CryptoError(`${e}`);
-            }
+            const context = await cs.createRecipientContext({
+                recipientKey: privateKey,
+                info: bytesToArrayBuffer(info),
+                enc: bytesToArrayBuffer(kemOutput),
+            });
+            return new Uint8Array(await context.export(bytesToArrayBuffer(exporterContext), length));
         },
         async importPrivateKey(k) {
-            try {
-                // See https://github.com/mlswg/mls-implementations/issues/176#issuecomment-1817043142
-                const key = hpkealg.kem === "DHKEM-P521-HKDF-SHA512" ? prepadPrivateKeyP521(k) : k;
-                return (await cs.kem.deserializePrivateKey(bytesToArrayBuffer(key)));
-            }
-            catch (e) {
-                throw new CryptoError(`${e}`);
-            }
+            // See https://github.com/mlswg/mls-implementations/issues/176#issuecomment-1817043142
+            const key = hpkealg.kem === "DHKEM-P521-HKDF-SHA512" ? prepadPrivateKeyP521(k) : k;
+            return (await cs.kem.deserializePrivateKey(bytesToArrayBuffer(key)));
         },
         async importPublicKey(k) {
-            try {
-                return (await cs.kem.deserializePublicKey(bytesToArrayBuffer(k)));
-            }
-            catch (e) {
-                throw new CryptoError(`${e}`);
-            }
+            return (await cs.kem.deserializePublicKey(bytesToArrayBuffer(k)));
         },
         async exportPublicKey(k) {
             return new Uint8Array(await cs.kem.serializePublicKey(k));
@@ -66,12 +45,7 @@ export async function makeGenericHpke(hpkealg, aead, cs) {
             return aead.encrypt(key, nonce, aad ? aad : new Uint8Array(), plaintext);
         },
         async decryptAead(key, nonce, aad, ciphertext) {
-            try {
-                return await aead.decrypt(key, nonce, aad ? aad : new Uint8Array(), ciphertext);
-            }
-            catch (e) {
-                throw new CryptoError(`${e}`);
-            }
+            return await aead.decrypt(key, nonce, aad ? aad : new Uint8Array(), ciphertext);
         },
         async deriveKeyPair(ikm) {
             const kp = await cs.kem.deriveKeyPair(bytesToArrayBuffer(ikm));

@@ -2,6 +2,7 @@ import { Decoder } from "./codec/tlsDecoder.js";
 import { Encoder } from "./codec/tlsEncoder.js";
 import { ContentTypeValue } from "./contentType.js";
 import { CiphersuiteImpl } from "./crypto/ciphersuite.js";
+import { LeafIndex } from "./treemath.js";
 /** @public */
 export declare const senderTypes: {
     readonly member: 1;
@@ -39,7 +40,7 @@ export interface SenderNewMemberCommit {
 export type Sender = SenderMember | SenderNonMember;
 export declare const senderEncoder: Encoder<Sender>;
 export declare const senderDecoder: Decoder<Sender>;
-export declare function getSenderLeafNodeIndex(sender: Sender): number | undefined;
+export declare function getSenderLeafNodeIndex(sender: Sender): LeafIndex | undefined;
 export interface SenderData {
     leafIndex: number;
     generation: number;

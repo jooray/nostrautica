@@ -315,6 +315,7 @@ export async function resolveCandidateParent(params) {
             actionTaken: "accept",
             consumed: [],
             aad: new Uint8Array(),
+            senderLeafIndex: undefined,
         };
         const rebuilt = proposalsFromPublicCommit(parent, message);
         const priority = rebuilt
@@ -580,9 +581,9 @@ export class ForkRecovery {
                     continue;
                 }
                 extended = true;
-                // Snapshot the child now, before recursing — exploring its children
-                // would zero this state's consumed secrets in place (ts-mls), corrupting
-                // a snapshot taken afterward.
+                // Snapshot the child now, before recursing, as independent bytes: its
+                // children share secret buffers with it, so a snapshot taken later
+                // could see any in-place wipe made while exploring them.
                 const commitBytes = encode(mlsMessageEncoder, message);
                 edges.push({
                     parentTag: bytesToHex(state.confirmationTag),
@@ -734,6 +735,7 @@ export class ForkRecovery {
                 actionTaken: "accept",
                 consumed: [],
                 aad: new Uint8Array(),
+                senderLeafIndex: undefined,
             },
         };
     }

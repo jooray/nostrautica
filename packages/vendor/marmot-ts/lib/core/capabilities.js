@@ -1,5 +1,5 @@
 /** @module @category Core - Capabilities */
-import { appDataDictionaryExtensionType, appDataUpdateProposalType, defaultExtensionTypes, selfRemoveProposalType, } from "../vendor/ts-mls/index.js";
+import { appDataDictionaryExtensionType, appDataUpdateProposalType, defaultExtensionTypes, greaseValues, isDefaultProposal, nodeTypes, selfRemoveProposalType, } from "../vendor/ts-mls/index.js";
 import { LAST_RESORT_EXTENSION_TYPE } from "./protocol.js";
 import { AGENT_TEXT_STREAM_QUIC_RECEIVE_EXTENSION_TYPE } from "./components/agent-text-stream.js";
 /**
@@ -89,4 +89,30 @@ export function marmotRequiredCapabilitiesExtension() {
             credentialTypes: [],
         },
     };
+}
+/**
+ * Leaf indices of members whose LeafNode does not advertise a non-default
+ * proposal's type, which ts-mls requires of every member that stays in the
+ * group before it will create or accept a Commit carrying the proposal. A
+ * `self_remove` sender leaves in that Commit, so `senderLeafIndex` is not
+ * checked for one. Default (RFC 9420) proposal types need no advertisement
+ * and always return an empty list.
+ */
+export function membersLackingProposalSupport(ratchetTree, proposal, senderLeafIndex) {
+    if (isDefaultProposal(proposal))
+        return [];
+    const type = proposal.proposalType;
+    const grease = greaseValues.includes(type);
+    const leaving = type === selfRemoveProposalType ? senderLeafIndex : undefined;
+    const lacking = [];
+    ratchetTree.forEach((node, nodeIndex) => {
+        if (node?.nodeType !== nodeTypes.leaf || nodeIndex % 2 !== 0)
+            return;
+        const leafIndex = nodeIndex / 2;
+        if (leafIndex === leaving)
+            return;
+        if (grease || !node.leaf.capabilities.proposals.includes(type))
+            lacking.push(leafIndex);
+    });
+    return lacking;
 }

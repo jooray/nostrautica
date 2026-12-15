@@ -125,7 +125,7 @@ export async function readWelcomeGroupInfo({ welcome, keyPackage, ciphersuiteImp
         return groupInfo;
     }
     catch (err) {
-        throw new Error(`Failed to decrypt group secrets: key package does not match this welcome (${err instanceof Error ? err.message : String(err)})`);
+        throw new Error(`Failed to decrypt group secrets: key package does not match this welcome (${err instanceof Error ? err.message : String(err)})`, { cause: err });
     }
 }
 /**

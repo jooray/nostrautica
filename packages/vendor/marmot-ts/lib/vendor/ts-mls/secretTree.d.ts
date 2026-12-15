@@ -9,8 +9,13 @@ import { LeafIndex } from "./treemath.js";
 export interface GenerationSecret {
     secret: Uint8Array;
     generation: number;
-    unusedGenerations: Record<number, Uint8Array>;
+    unusedGenerations: Record<number, KeyAndNonce>;
 }
+/** @public */
+export type KeyAndNonce = {
+    key: Uint8Array;
+    nonce: Uint8Array;
+};
 /** @public */
 export interface SecretTreeNode {
     handshake: GenerationSecret;

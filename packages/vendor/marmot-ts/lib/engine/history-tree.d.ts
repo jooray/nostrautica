@@ -1,5 +1,5 @@
 import { type ClientState, type MlsMessage } from "../vendor/ts-mls/index.js";
-import type { GenericKeyValueStore } from "../utils/key-value.js";
+import { type HistoryTreeStore, type HistoryTreeWrite } from "./history-tree-store.js";
 import { type OwnCommitConvergenceStamp } from "./own-commit-stamp.js";
 import { type HistoryRetentionOptions, type HistoryRetentionPlan } from "./retention.js";
 /**
@@ -59,19 +59,21 @@ export interface HistoryNode {
  * The retained group history tree (Marmot v2 full-fork history). Holds every
  * retained group state — the canonical branch and eligible forks — as a tree
  * of {@link ClientState} snapshots linked by commit edges. Settled retention
- * publishes authoritative membership before removing obsolete physical keys.
+ * rewrites retained snapshots and deletes pruned nodes in one commit.
  *
  * The **light index** (per-node epoch/parent/edge metadata) is always resident.
  * **Heavy material** (serialized snapshots + commit bytes) is kept in a bounded
- * in-memory LRU and otherwise fetched from a backing key-value store on demand,
+ * in-memory LRU and otherwise fetched from the bound storage on demand,
  * so memory stays bounded even as the tree grows without limit. Newly recorded
  * nodes are pinned in memory until {@link flush} persists them.
  *
- * Snapshots are stored as bytes, never as live `ClientState` objects: ts-mls
- * zeroes a parent state's consumed secrets in place when a commit is processed
- * from it, so a retained live object could be corrupted out from under a
- * sibling-branch replay. Re-deriving a state ({@link stateAt}) decodes a fresh,
- * independent object every call.
+ * Snapshots are stored as bytes, never as live `ClientState` objects: a state
+ * processed from a parent shares secret buffers with it (`signaturePrivateKey`,
+ * key-schedule secrets), and the `consumed` list ts-mls returns aliases the
+ * parent's secrets for the caller to zero. ts-mls itself never mutates the
+ * state passed in, but any in-place wipe of a shared buffer would corrupt every
+ * retained live object holding it. Re-deriving a state ({@link stateAt})
+ * decodes a fresh, independent object every call.
  */
 export declare class GroupHistoryTree {
     #private;
@@ -169,40 +171,57 @@ export declare class GroupHistoryTree {
      * and its heavy material later evicted/reloaded. Marks every current node
      * dirty so the first {@link flush} persists the whole tree. A no-op if the
      * same store is already bound (e.g. on a tree loaded via {@link load}).
+     * @internal
      */
-    bindStore(store: GenericKeyValueStore<Uint8Array>): void;
+    bindStore(store: HistoryTreeStore): void;
     /**
-     * Persists all unflushed nodes incrementally: each dirty node's light edge
-     * record, snapshot, and commit bytes are written under its own keys, plus the
-     * meta (root) record. Append-only — already-persisted nodes are untouched, so
-     * a save costs O(new nodes), not O(tree). Requires a bound store.
+     * Transfers a loaded tree to an owner's storage capability without turning
+     * lazy, already-persisted nodes into dirty nodes.
+     * @internal The replacement must address the same persisted tree.
+     */
+    rebindStore(store: HistoryTreeStore): void;
+    /**
+     * Persists unflushed nodes: one history row for each, plus the
+     * root tag when it changed. Already-persisted nodes are untouched, so a save
+     * costs O(new nodes), not O(tree). Requires a bound store.
      */
     flush(): Promise<void>;
     /**
-     * Loads a tree's light index from a store (heavy material stays lazy). Returns
-     * `undefined` if no tree is persisted under `gid`. The store stays bound, so
-     * snapshots/commit bytes are fetched on demand.
+     * Stages every unflushed node as a {@link HistoryTreeWrite} the caller commits
+     * atomically with its other writes. Call `finish` only after that commit; it
+     * marks the staged nodes clean.
+     * @internal
      */
-    static load(store: GenericKeyValueStore<Uint8Array>, gid: string, options?: {
+    stageFlush(): Promise<{
+        write: HistoryTreeWrite;
+        finish: () => void;
+    }>;
+    /**
+     * Loads a tree's node rows from a store; MLS material stays lazy and is
+     * checked when first read. Returns `undefined` if no tree is persisted.
+     * Throws when the rows do not form one tree under the stored root.
+     * @internal
+     */
+    static load(store: HistoryTreeStore, gid: string, options?: {
         snapshotCacheSize?: number;
     }): Promise<GroupHistoryTree | undefined>;
-    /** Removes every persisted key for a group's tree from the store. */
-    static purge(store: GenericKeyValueStore<Uint8Array>, gid: string): Promise<void>;
+    /**
+     * Stages deletion of every persisted record of a tree.
+     * @internal
+     */
+    static stagePurge(store: HistoryTreeStore): Promise<HistoryTreeWrite>;
     /**
      * Captures one settled keep decision. Callers fence dependency admission until cleanup ends.
      * @internal
      */
     prepareRetention(options: HistoryRetentionOptions): Promise<HistoryRetentionPlan>;
     /**
-     * Flush required bytes, publish authority, then adopt; never delete before publication.
+     * Validates a settled plan and makes it durable in one commit: unflushed
+     * nodes, the projected snapshots of retained nodes, deletion of excluded
+     * nodes and the new root. Adopts the plan in memory once it is durable.
      * @internal
      */
     publishRetention(plan: HistoryRetentionPlan): Promise<void>;
     /** @internal Exact local plan adopted from durable authority, including after-forward rejection. */
     isRetentionPublished(plan: HistoryRetentionPlan): boolean;
-    /**
-     * Restart-safe, idempotent exact-key cleanup of the currently durable authority.
-     * @internal
-     */
-    resumeRetentionCleanup(): Promise<void>;
 }

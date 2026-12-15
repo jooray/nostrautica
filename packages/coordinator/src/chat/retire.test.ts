@@ -12,7 +12,7 @@ import { MarmotClient } from "@internet-privacy/marmot-ts/client";
 import type { NostrNetworkInterface, PublishResponse, Subscribable } from "@internet-privacy/marmot-ts/client";
 import { hexToBytes } from "@nostrautica/protocol";
 import { Store } from "../store/db.js";
-import { makeMarmotStores } from "./stores.js";
+import { makeMarmotDatabase } from "./stores.js";
 import { makeCoordinatorSigner } from "./signer.js";
 import { createMarmotClientMls, keyPackageProfile } from "./mls.js";
 import { retireStaleGroups } from "./retire.js";
@@ -78,12 +78,10 @@ describe("0x8009 flag day — retiring legacy MLS groups", () => {
 
     const network = new FakeNetwork();
     const sk = generateSecretKey();
-    const stores = makeMarmotStores(new Store(":memory:", sk));
     const member = new MarmotClient({
       signer: makeCoordinatorSigner(sk) as never,
       network,
-      groupStateStore: stores.groupStateStore,
-      keyPackageStore: stores.keyPackageStore,
+      database: makeMarmotDatabase(new Store(":memory:", sk)),
       clientId: "f".repeat(64),
     });
     await member.keyPackages.ensurePublished({ relays: RELAYS });
@@ -96,13 +94,11 @@ describe("0x8009 flag day — retiring legacy MLS groups", () => {
     const sk = hexToBytes(fixture.memberSkHex);
     const store = new Store(":memory:", sk);
     for (const [k, v] of Object.entries(fixture.memberKeyPackageStore["key-package"]!)) store.marmotKvSet("key-package", k, v);
-    const stores = makeMarmotStores(store);
     const network = new FakeNetwork();
     const device = new MarmotClient({
       signer: makeCoordinatorSigner(sk) as never,
       network,
-      groupStateStore: stores.groupStateStore,
-      keyPackageStore: stores.keyPackageStore,
+      database: makeMarmotDatabase(store),
       clientId: "e".repeat(64),
     });
     const listed = await device.keyPackages.list();
@@ -161,7 +157,7 @@ describe("0x8009 flag day — retiring legacy MLS groups", () => {
     const ids = await mls.createGroup({ name: "n", description: "d", relays: RELAYS });
     store.upsertMarmotGroup({ coordinate: COORD, mlsGroupId: ids.mlsGroupIdHex, nostrGroupId: ids.nostrGroupIdHex, status: "active", now: 2 });
     // Damage the stored state so the next load throws.
-    store.marmotKvSet("group-state", ids.mlsGroupIdHex, "not a serialized group state");
+    store.marmotKvSet(`v10:g:${ids.mlsGroupIdHex}:group`, "group", "not a serialized group state");
 
     const again = createMarmotClientMls({ store, coordSk, network: new FakeNetwork() });
     expect(await again.mls.groupProfile(ids.mlsGroupIdHex)).toBe("unreadable");

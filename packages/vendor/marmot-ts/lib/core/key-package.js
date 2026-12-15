@@ -5,7 +5,7 @@ import { createDefaultKeyPackageLifetime, isLifetimeWithinCap, } from "../utils/
 import { ensureMarmotCapabilities } from "./capabilities.js";
 import { makeLeafAppComponentsExtension, produceAccountIdentityProof, } from "./components/index.js";
 import { getCredentialPubkey } from "./credential.js";
-import { defaultCapabilities } from "./default-capabilities.js";
+import { getSupportedCapabilities } from "./default-capabilities.js";
 import { LAST_RESORT_EXTENSION_TYPE } from "./protocol.js";
 import { readKeyPackageDictionary } from "./key-package-dictionary.js";
 import { appComponentsEntry } from "./components/dictionary.js";
@@ -32,14 +32,21 @@ export async function calculateKeyPackageRef(keyPackage, cryptoProvider) {
  * @see refs/marmot/foundation/key-packages.md
  * @see refs/marmot/app-components/account-identity-proof-v2.md
  */
-export async function generateKeyPackage({ credential, capabilities, lifetime, extensions, isLastResort = true, signer, createdAt, signatureKeyPair: suppliedSignatureKeyPair, ciphersuiteImpl, }) {
+export async function generateKeyPackage({ credential, capabilities, lifetime, extensions, isLastResort = true, signer, createdAt, signatureKeyPair: suppliedSignatureKeyPair, ciphersuiteImpl, cryptoProvider, }) {
     if (credential.credentialType !== defaultCredentialTypes.basic)
         throw new Error("Marmot key packages must use a basic credential");
     // Ensure the credential has a valid pubkey
     const accountPubkey = getCredentialPubkey(credential);
     const resolvedCapabilities = capabilities
         ? ensureMarmotCapabilities(capabilities)
-        : defaultCapabilities();
+        : await getSupportedCapabilities(cryptoProvider ?? defaultCryptoProvider);
+    // The KeyPackage's own ciphersuite is always one the client supports.
+    if (!capabilities &&
+        !resolvedCapabilities.ciphersuites.includes(ciphersuiteImpl.id))
+        resolvedCapabilities.ciphersuites = [
+            ciphersuiteImpl.id,
+            ...resolvedCapabilities.ciphersuites,
+        ];
     const resolvedLifetime = lifetime ?? createDefaultKeyPackageLifetime();
     // WIRE-01 produce path: the cap must hold regardless of how lifetime is
     // supplied. The default is always within cap, so this check only ever

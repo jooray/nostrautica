@@ -24,10 +24,9 @@ export declare const ratchetTreeDecoder: Decoder<RatchetTree>;
 export declare function findBlankLeafNodeIndex(tree: RatchetTree): NodeIndex | undefined;
 export declare function findBlankLeafNodeIndexOrExtend(tree: RatchetTree): NodeIndex;
 export declare function addLeafNodeMutable(mutableTree: RatchetTree, leafNode: LeafNode): NodeIndex;
-export declare function updateLeafNodeMutable(mutableTree: RatchetTree, leafNode: LeafNode, leafIndex: LeafIndex): void;
+export declare function updateLeafNodeMutable(mutableTree: RatchetTree, leafNode: LeafNode, leafNodeIndex: NodeIndex): void;
 export declare function removeLeafNodeMutable(mutableTree: RatchetTree, removedLeafIndex: LeafIndex): void;
 export declare function resolution(tree: (Node | undefined)[], nodeIndex: NodeIndex): NodeIndex[];
-export declare function filteredDirectPath(leafIndex: LeafIndex, tree: RatchetTree): NodeIndex[];
 export declare function filteredDirectPathAndCopathResolution(leafIndex: LeafIndex, tree: RatchetTree): {
     resolution: NodeIndex[];
     nodeIndex: NodeIndex;

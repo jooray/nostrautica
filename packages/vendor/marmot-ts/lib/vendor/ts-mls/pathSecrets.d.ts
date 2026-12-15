@@ -9,3 +9,7 @@ export type PathSecrets = Record<number, Uint8Array>;
 export declare function pathToPathSecrets(pathSecrets: PathSecret[]): PathSecrets;
 export declare function getCommitSecret(tree: RatchetTree, nodeIndex: NodeIndex, pathSecret: Uint8Array, kdf: Kdf): Promise<Uint8Array>;
 export declare function pathToRoot(tree: RatchetTree, nodeIndex: NodeIndex, pathSecret: Uint8Array, kdf: Kdf): Promise<PathSecrets>;
+export declare function derivePathSecrets(tree: RatchetTree, nodeIndex: NodeIndex, pathSecret: Uint8Array, kdf: Kdf): Promise<{
+    pathSecrets: PathSecrets;
+    commitSecret: Uint8Array;
+}>;

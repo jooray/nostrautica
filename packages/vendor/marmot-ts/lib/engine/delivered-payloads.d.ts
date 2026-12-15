@@ -22,7 +22,14 @@ export interface DeliveredAppPayload<TEnvelope> {
     transportId?: string;
     /** Canonical inner identity, only when strict decoding succeeds. */
     rumorId?: string;
+    expiration?: bigint;
 }
+/** Ciphertext-only convergence evidence, safe to retain after app expiry. */
+export type DeliveryWitness<TEnvelope> = Pick<DeliveredAppPayload<TEnvelope>, "epoch" | "stateTag" | "envelope" | "transportId" | "rumorId" | "expiration">;
+/** The rewind outbox retains attribution after releasing expired plaintext. */
+export type InvalidatedDelivery<TEnvelope> = Omit<DeliveredAppPayload<TEnvelope>, "payload"> & {
+    payload?: Uint8Array;
+};
 /**
  * A bounded ledger of application payloads already delivered as `accepted`,
  * keyed by the branch state they decrypted on.
@@ -51,12 +58,16 @@ export declare class DeliveredPayloadLedger<TEnvelope> {
     /** Snapshot bounded by the same tree-aware pruning horizon as live entries. */
     exportEntries(): DeliveredAppPayload<TEnvelope>[];
     /** Complete rewind outbox, retained until the owner durably records it. */
-    exportInvalidated(): DeliveredAppPayload<TEnvelope>[];
-    acknowledgeInvalidated(entries: Iterable<DeliveredAppPayload<TEnvelope>>): void;
+    exportInvalidated(): InvalidatedDelivery<TEnvelope>[];
+    acknowledgeInvalidated(entries: Iterable<InvalidatedDelivery<TEnvelope>>): void;
     /** Restore caller-validated evidence; codecs stay at the transport boundary. */
     importEntries(entries: Iterable<DeliveredAppPayload<TEnvelope>>): void;
     /** Remembers a delivered application payload. */
     record(entry: DeliveredAppPayload<TEnvelope>): void;
+    /** Release plaintext whose authenticated source deadline has passed. */
+    expire(now: bigint): void;
+    rememberWitness({ stateTag, epoch, envelope, transportId, rumorId, expiration, }: DeliveryWitness<TEnvelope>): void;
+    witnesses(): DeliveryWitness<TEnvelope>[];
     /** Permanently discard plaintext on destruction, including late deliveries. */
     destroy(): void;
     /**

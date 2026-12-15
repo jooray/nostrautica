@@ -1,22 +1,28 @@
 /** @module @category Client - Marmot Client */
-import { watchCurrent } from "../utils/watch-current.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { watchCurrent } from "../utils/watch-current.js";
 import { isRumor } from "applesauce-common/helpers/gift-wrap";
 import { defaultCryptoProvider, } from "../vendor/ts-mls/index.js";
-import { getMarmotGroupView, } from "../core/client-state.js";
+import { getMarmotGroupView } from "../core/client-state.js";
 import { defaultCapabilities } from "../core/default-capabilities.js";
 import { getWelcome, getWelcomeGroupRelays, getWelcomeKeyPackageEventId, getWelcomeKeyPackageRefs, readWelcomeGroupInfo, } from "../core/welcome.js";
 import { logger } from "../utils/debug.js";
 import { GroupsManager } from "./groups-manager.js";
-import { InviteManager, } from "./invite-manager.js";
+import { MediaManager } from "./media-manager.js";
+import { createBlossomMediaTransport } from "./group/media-blob-transport.js";
+import { InviteManager } from "./invite-manager.js";
 import { KeyPackageManager, } from "./key-package-manager.js";
-import { InMemoryKeyValueStore } from "../extra/in-memory-key-value-store.js";
 import { defaultVerifyEvent } from "./verify.js";
 const log = logger.extend("client");
 export class MarmotClient {
     /** The signer used for the clients identity */
     signer;
-    /** The capabilities to use for the client */
+    /**
+     * The capabilities passed in the options, or else {@link defaultCapabilities},
+     * which lists the ciphersuites of the default crypto provider. Without
+     * explicit capabilities, generated KeyPackages advertise exactly the
+     * ciphersuites the configured `cryptoProvider` supports.
+     */
     capabilities;
     /** The nostr relay pool to use for the client */
     network;
@@ -26,7 +32,10 @@ export class MarmotClient {
     groups;
     /** Manages invite lifecycle: ingestion, decryption, and storage */
     invites;
-    ingestPersistence;
+    /** Sends, lists and downloads encrypted media attachments in groups. */
+    media;
+    /** The client's account and per-group databases. */
+    database;
     /** Crypto provider for cryptographic operations */
     cryptoProvider;
     constructor(options) {
@@ -35,14 +44,9 @@ export class MarmotClient {
         this.network = options.network;
         this.cryptoProvider = options.cryptoProvider ?? defaultCryptoProvider;
         const verifyEvent = options.verifyEvent ?? defaultVerifyEvent;
-        const ingestStateStore = options.ingestStateStore ?? new InMemoryKeyValueStore();
-        const lifecycleStore = options.lifecycleStore ??
-            lifecycleStoreFromGroupState(options.groupStateStore);
-        this.ingestPersistence = options.ingestStateStore
-            ? { kind: "durable" }
-            : { kind: "ephemeral", reason: "ingest_state_store_omitted" };
+        this.database = options.database;
         this.keyPackages = new KeyPackageManager({
-            store: options.keyPackageStore,
+            database: options.database.account,
             signer: options.signer,
             network: options.network,
             clientId: options.clientId,
@@ -50,17 +54,23 @@ export class MarmotClient {
             capabilities: options.capabilities,
             getSignatureKeyPair: options.getSignatureKeyPair,
             verifyEvent,
-            hasAdoptedGroup: async (groupId) => (await options.groupStateStore.getItem(bytesToHex(groupId))) !== null,
+            hasAdoptedGroup: async (groupId, adoptionTag) => {
+                if (adoptionTag === undefined)
+                    return this.groups.has(groupId);
+                const database = await this.database.groups.open(bytesToHex(groupId));
+                try {
+                    const record = await database.group();
+                    return ((record.state !== undefined ||
+                        record.disbandTombstone !== undefined) &&
+                        record.adoptionIds?.includes(adoptionTag) === true);
+                }
+                finally {
+                    await database.close();
+                }
+            },
         });
-        const historyFactory = ("historyFactory" in options ? options.historyFactory : undefined);
-        const mediaFactory = ("mediaFactory" in options ? options.mediaFactory : undefined);
         this.groups = new GroupsManager({
-            store: options.groupStateStore,
-            ingestStateStore,
-            lifecycleStore,
-            ingestPersistence: this.ingestPersistence,
-            rewindStore: options.rewindStore,
-            removedMarkerStore: options.removedMarkerStore,
+            database: options.database,
             convergencePolicy: options.convergencePolicy,
             ingestionPool: options.ingestionPool,
             signer: this.signer,
@@ -68,16 +78,33 @@ export class MarmotClient {
             audit: options.audit,
             auditContext: options.auditContext,
             cryptoProvider: this.cryptoProvider,
-            historyFactory,
-            mediaFactory,
             verifyEvent,
+            mediaCache: options.mediaCache,
+        });
+        this.media = new MediaManager({
+            groups: this.groups,
+            transport: options.mediaTransport ??
+                createBlossomMediaTransport({ signer: this.signer }),
         });
         this.invites = new InviteManager({
             signer: this.signer,
-            store: options.inviteStore || new InMemoryKeyValueStore(),
+            database: options.database.account,
             network: this.network,
             verifyEvent,
         });
+    }
+    /**
+     * Releases loaded groups and their connections and revokes media object
+     * URLs, without deleting persisted state. Safe to call repeatedly. The
+     * injected database, network and media cache remain owned by the caller
+     * and are not closed.
+     *
+     * Do not reuse this client after disposal. Caller-owned invite listeners and
+     * watchers should still be stopped with their handles or AbortSignals.
+     */
+    dispose() {
+        this.media.dispose();
+        this.groups.dispose();
     }
     // ---------------------------------------------------------------------------
     // Welcome / invite flows
@@ -161,6 +188,7 @@ export class MarmotClient {
         try {
             const groupInfo = await this.readInviteGroupInfo(invite);
             if (groupInfo) {
+                preview.groupId = bytesToHex(groupInfo.groupContext.groupId);
                 preview.epoch = groupInfo.groupContext.epoch;
                 const view = getMarmotGroupView(groupInfo);
                 if (view) {
@@ -223,13 +251,16 @@ export class MarmotClient {
      * 4. Persists the resulting ClientState via `this.groups.adoptClientState()`
      * 5. Finalizes a durable consumption receipt: retires single-use private
      *    material and retains reusable packages marked as used
-     * 6. Returns a MarmotGroup instance
+     * 6. Publishes a fresh KeyPackage into the consumed package's slot
+     *    ({@link KeyPackageManager.replaceConsumed}); a failed publish is logged
+     *    and leaves `replacementKeyPackage` undefined
+     * 7. Returns a MarmotGroup instance
      *
-     * After joining, callers can list used key packages with
-     * `(await client.keyPackages.list()).filter(p => p.used)` and rotate them
-     * via `client.keyPackages.rotate(ref)` to publish fresh ones to relays.
+     * When `replacementKeyPackage` is undefined, call
+     * `client.keyPackages.ensurePublished()` so the account stays invitable.
      *
-     * @returns Promise resolving to the joined group
+     * @returns The joined group, the consumed KeyPackageRef, and the slot's
+     *   replacement KeyPackage
      * @throws Error if no matching KeyPackage is found or if joining fails
      */
     async joinGroupFromWelcome(options) {
@@ -248,33 +279,27 @@ export class MarmotClient {
             welcome,
             candidates,
             ciphersuiteImpl,
-            beforeAdopt: (groupId, ref) => this.keyPackages.recordConsumption(groupId, ref),
+            beforeAdopt: (groupId, ref, adoptionTag) => this.keyPackages.recordConsumption(groupId, ref, adoptionTag),
         });
         // Receipt retirement follows durable group adoption. A crash between stores
         // delays cleanup until manager startup/retry; it never consumes rejected keys.
-        if (consumedKeyPackageRef)
+        let replacementKeyPackage;
+        if (consumedKeyPackageRef) {
             await this.keyPackages.finalizeConsumptions();
+            // foundation/key-packages.md "Refreshing a slot": a consumed KeyPackage
+            // stays selectable on relays until a new one replaces it in its slot.
+            replacementKeyPackage = await this.keyPackages
+                .replaceConsumed(consumedKeyPackageRef)
+                .catch((error) => {
+                log("failed to replace consumed key package: %O", error);
+                return undefined;
+            });
+        }
         log("joined group %s", group.idStr);
         // refs/marmot/protocol-core/joining.md: callers are responsible for calling
         // group.selfUpdate() after joining to rotate leaf key material for forward
         // secrecy. Doing it automatically here caused the joining member to fork off
         // to a new epoch before other members could ingest the commit.
-        return { group };
+        return { group, consumedKeyPackageRef, replacementKeyPackage };
     }
-}
-function lifecycleStoreFromGroupState(store) {
-    const isLifecycleKey = (key) => key.includes("/disband/");
-    return {
-        getItem: (key) => store.getItem(key),
-        setItem: (key, value) => store.setItem(key, value),
-        removeItem: (key) => store.removeItem(key),
-        async clear() {
-            for (const key of await store.keys())
-                if (isLifecycleKey(key))
-                    await store.removeItem(key);
-        },
-        async keys() {
-            return (await store.keys()).filter(isLifecycleKey);
-        },
-    };
 }

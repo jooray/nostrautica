@@ -4,12 +4,13 @@ import { privateMessageContentDecoder, decryptSenderData, encryptSenderData, pri
 import { consumeRatchet, ratchetToGeneration } from "./secretTree.js";
 import { getSignaturePublicKeyFromLeafIndex } from "./ratchetTree.js";
 import { senderTypes } from "./sender.js";
-import { leafToNodeIndex, toLeafIndex } from "./treemath.js";
+import { toLeafIndex } from "./treemath.js";
 import { CryptoVerificationError, CodecError, ValidationError } from "./mlsError.js";
 import { encode } from "./codec/tlsEncoder.js";
-import { nodeTypes } from "./nodeType.js";
 import { contentTypes } from "./contentType.js";
 import { wireformats } from "./wireformat.js";
+import { throwIfDefined } from "./validation.js";
+import { getLeafNode } from "./getLeafNodeAt.js";
 export async function protectApplicationData(signKey, senderDataSecret, applicationData, authenticatedData, groupContext, secretTree, leafIndex, paddingConfig, cs) {
     const tbs = {
         protocolVersion: groupContext.version,
@@ -103,7 +104,7 @@ export async function unprotectPrivateMessage(senderDataSecret, msg, secretTree,
     const senderData = await decryptSenderData(msg, senderDataSecret, cs);
     if (senderData === undefined)
         throw new CodecError("Could not decode senderdata");
-    validateSenderData(senderData, ratchetTree);
+    throwIfDefined(validateSenderData(senderData, ratchetTree));
     const { key, nonce, newTree, consumed } = await ratchetToGeneration(secretTree, senderData, msg.contentType, config, cs);
     const aad = {
         groupId: msg.groupId,
@@ -122,9 +123,13 @@ export async function unprotectPrivateMessage(senderDataSecret, msg, secretTree,
     const signatureValid = await verifyFramedContentSignature(signaturePublicKey, wireformats.mls_private_message, content.content, content.auth, groupContext, cs.signature);
     if (!signatureValid)
         throw new CryptoVerificationError("Signature invalid");
-    return { tree: newTree, content, consumed };
+    return { tree: newTree, content, consumed, senderLeafIndex: senderData.leafIndex };
 }
 function validateSenderData(senderData, tree) {
-    if (tree[leafToNodeIndex(toLeafIndex(senderData.leafIndex))]?.nodeType !== nodeTypes.leaf)
+    try {
+        getLeafNode(tree, toLeafIndex(senderData.leafIndex));
+    }
+    catch (e) {
         return new ValidationError("SenderData did not point to a non-blank leaf node");
+    }
 }

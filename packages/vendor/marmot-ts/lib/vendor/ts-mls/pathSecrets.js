@@ -1,7 +1,5 @@
 import { deriveSecret } from "./crypto/kdf.js";
-import { InternalError } from "./mlsError.js";
-import { findFirstNonBlankAncestor } from "./ratchetTree.js";
-import { root, leafWidth } from "./treemath.js";
+import { directPath, leafWidth } from "./treemath.js";
 export function pathToPathSecrets(pathSecrets) {
     return pathSecrets.reduce((acc, cur) => ({
         ...acc,
@@ -9,22 +7,22 @@ export function pathToPathSecrets(pathSecrets) {
     }), {});
 }
 export async function getCommitSecret(tree, nodeIndex, pathSecret, kdf) {
-    const rootIndex = root(leafWidth(tree.length));
-    const path = await pathToRoot(tree, nodeIndex, pathSecret, kdf);
-    const rootSecret = path[rootIndex];
-    if (rootSecret === undefined)
-        throw new InternalError("Could not find secret for root");
-    return deriveSecret(rootSecret, "path", kdf);
+    return (await derivePathSecrets(tree, nodeIndex, pathSecret, kdf)).commitSecret;
 }
 export async function pathToRoot(tree, nodeIndex, pathSecret, kdf) {
-    const rootIndex = root(leafWidth(tree.length));
-    let currentIndex = nodeIndex;
+    return (await derivePathSecrets(tree, nodeIndex, pathSecret, kdf)).pathSecrets;
+}
+export async function derivePathSecrets(tree, nodeIndex, pathSecret, kdf) {
     const pathSecrets = { [nodeIndex]: pathSecret };
-    while (currentIndex != rootIndex) {
-        const nextIndex = findFirstNonBlankAncestor(tree, currentIndex);
-        const nextSecret = await deriveSecret(pathSecrets[currentIndex], "path", kdf);
-        pathSecrets[nextIndex] = nextSecret;
-        currentIndex = nextIndex;
+    let lastPathSecret = pathSecret;
+    // RFC 9420 Section 7.5: only derive keys along the sender's filtered direct path.
+    for (const ancestor of directPath(nodeIndex, leafWidth(tree.length))) {
+        if (tree[ancestor] === undefined)
+            continue;
+        lastPathSecret = await deriveSecret(lastPathSecret, "path", kdf);
+        pathSecrets[ancestor] = lastPathSecret;
     }
-    return pathSecrets;
+    // Section 12.4.2: the next secret after the last UpdatePath node is the commit secret,
+    // including when the structural root is blank and absent from the filtered path.
+    return { pathSecrets, commitSecret: await deriveSecret(lastPathSecret, "path", kdf) };
 }

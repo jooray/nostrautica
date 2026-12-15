@@ -3,6 +3,8 @@ export class IndexedDbAuditWriter {
     storeName;
     logId;
     #db;
+    /** Distinguishes writer instances so a reopened log never overwrites lines. */
+    #session = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     #index = 0;
     constructor(options) {
         this.databaseName = options.databaseName ?? "marmot-audit-logs";
@@ -15,7 +17,8 @@ export class IndexedDbAuditWriter {
         await idbRequest((resolve, reject) => {
             const tx = db.transaction(this.storeName, "readwrite");
             const store = tx.objectStore(this.storeName);
-            store.put({ logId: this.logId, index: this.#index++, line }, `${this.logId}:${this.#index}`);
+            const index = this.#index++;
+            store.put({ logId: this.logId, session: this.#session, index, line }, `${this.logId}:${this.#session}:${String(index).padStart(10, "0")}`);
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write failed"));
             tx.onabort = () => reject(tx.error ?? new Error("IndexedDB write aborted"));

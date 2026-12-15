@@ -2,14 +2,43 @@ import { EventSigner } from "applesauce-core";
 import { NostrEvent } from "applesauce-core/helpers/event";
 import { EventEmitter } from "eventemitter3";
 import { CiphersuiteName, CryptoProvider, PrivateKeyPackage, Welcome } from "../vendor/ts-mls/index.js";
-import { GenericKeyValueStore } from "../utils/key-value.js";
+import type { MarmotAccountDatabase } from "./storage/database/types.js";
 import { type KeyPackagePublisherOptions } from "./key-package-publisher.js";
-import { ListedKeyPackage, LocalKeyPackage, StoredKeyPackage, WelcomeKeyPackageCandidate } from "./key-package-store.js";
+import { ListedKeyPackage, LocalKeyPackage, StoredKeyPackage, WelcomeKeyPackageCandidate } from "./storage/key-package-store.js";
 import { NostrNetworkInterface } from "./nostr-interface.js";
 import { type RejectReason, type VerifyEventMethod } from "./verify.js";
-export { KeyPackageNotFoundError, KeyPackagePublishError, KeyPackageRotatePreconditionError, MissingRelayError, MissingSlotIdentifierError, } from "./key-package-errors.js";
-export { KeyPackageStore, type KeyPackageStoreEvents, type ListedKeyPackage, type LocalKeyPackage, type StoredKeyPackage, type TrackedKeyPackage, type WelcomeKeyPackageCandidate, } from "./key-package-store.js";
-export { KeyPackagePublisher, type KeyPackagePublisherOptions, } from "./key-package-publisher.js";
+export { KeyPackageStore, type KeyPackageStoreEvents, type ListedKeyPackage, type LocalKeyPackage, type StoredKeyPackage, type TrackedKeyPackage, type WelcomeKeyPackageCandidate, } from "./storage/key-package-store.js";
+export { KeyPackagePublisher, KeyPackagePublishError, type KeyPackagePublisherOptions, } from "./key-package-publisher.js";
+/**
+ * Thrown by {@link KeyPackageManager.create} when no relay URLs are provided.
+ * Callers can catch this specifically to prompt the user for relay configuration.
+ */
+export declare class MissingRelayError extends Error {
+    constructor();
+}
+/**
+ * Thrown by {@link KeyPackageManager.create} when no slot identifier (`d` tag)
+ * can be determined — neither passed in options nor set as `clientId` on the
+ * manager. Set `clientId` on the manager or pass `d` in the options.
+ */
+export declare class MissingSlotIdentifierError extends Error {
+    constructor();
+}
+/**
+ * Thrown by {@link KeyPackageManager.rotate} when the given key package
+ * reference is not found in the local store.
+ */
+export declare class KeyPackageNotFoundError extends Error {
+    constructor(refHex: string);
+}
+/**
+ * Thrown by {@link KeyPackageManager.rotate} when no relay URLs can be
+ * determined for the replacement key package — neither passed explicitly
+ * nor recoverable from the old package's local publication routes.
+ */
+export declare class KeyPackageRotatePreconditionError extends Error {
+    constructor();
+}
 /** Options for creating a new key package */
 export type CreateKeyPackageOptions = {
     /** Relay URLs where the key package event will be published (required) */
@@ -70,10 +99,15 @@ export type KeyPackageManagerEvents = {
 };
 /** Options for creating a new KeyPackageManager */
 export type KeyPackageManagerOptions = {
-    /** The backend to store and load the key packages from */
-    store: GenericKeyValueStore<StoredKeyPackage>;
-    /** Confirms durable adoption when recovering consumption receipts on startup/retry. */
-    hasAdoptedGroup?: (groupId: Uint8Array) => Promise<boolean>;
+    /** The account database; key packages (with private keys) live in `keyPackages`. */
+    database: MarmotAccountDatabase;
+    /**
+     * Confirms durable adoption on startup/retry. When `adoptionTag` is supplied,
+     * require the group's persisted Welcome adoption IDs to contain it and
+     * canonical state or a disband tombstone to exist. Retain IDs across rejoins
+     * and disband so delayed retirement can still finish.
+     */
+    hasAdoptedGroup?: (groupId: Uint8Array, adoptionTag?: string) => Promise<boolean>;
     /** Default `d` tag value for {@link KeyPackageManager.create} and {@link KeyPackageManager.rotate}. Falls back to this when no explicit `d` is passed. */
     clientId?: string;
     /** The signer used for the clients identity */
@@ -136,9 +170,9 @@ export declare class KeyPackageManager extends EventEmitter<KeyPackageManagerEve
     /**
      * Ensures the requested slot has at least one unused, current KeyPackage published,
      * so peers can always invite it. A no-op (returning the existing unused
-     * current KeyPackage) when one already exists; otherwise creates and
-     * publishes a fresh one to `options.relays` via {@link create}. Idempotent —
-     * safe to call on every startup.
+     * current KeyPackage) when a recorded publication covers the requested relay
+     * set. An unpublished bundle is retried with the same key material. Changed
+     * destinations receive the existing signed event, preserving its address and ID.
      *
      * Local selection requires the signed leaf lifetime to include the current
      * time (inclusive bounds, without inbound clock-skew grace) and fit the
@@ -155,6 +189,25 @@ export declare class KeyPackageManager extends EventEmitter<KeyPackageManagerEve
      * @returns The existing unused current KeyPackage, or the freshly created one.
      */
     ensurePublished(options: CreateKeyPackageOptions): Promise<ListedKeyPackage>;
+    /**
+     * Publishes a fresh KeyPackage into the slot of a consumed one, on the
+     * relays the consumed one was published to (`foundation/key-packages.md`,
+     * "Refreshing a slot"). The new kind-30443 event replaces the consumed one
+     * on those relays, so inviters stop selecting it. The consumed package's
+     * private material is kept for Welcomes already in flight.
+     *
+     * Delegates to {@link ensurePublished}, so a slot that already holds an
+     * unused current KeyPackage gets no new one.
+     *
+     * Deviation from MDK: MDK marks the replacement due and retries it from its
+     * maintenance loop, deleting the consumed private material after a grace
+     * period. Here the caller publishes once; a failed publish is retried by the
+     * next {@link ensurePublished}, and the material stays until removed.
+     *
+     * @returns The slot's unused KeyPackage, or `undefined` when `ref` is not a
+     *   used KeyPackage this client published.
+     */
+    replaceConsumed(ref: Uint8Array | string): Promise<ListedKeyPackage | undefined>;
     /**
      * Rotates a key package: publishes a new kind 30443 event (reusing the same
      * `d` slot so relays replace the old event automatically), then removes the
@@ -249,7 +302,7 @@ export declare class KeyPackageManager extends EventEmitter<KeyPackageManagerEve
      */
     markUsed(ref: Uint8Array | string): Promise<void>;
     /** Records an intent after all Welcome checks and before durable adoption. */
-    recordConsumption(groupId: Uint8Array, ref: Uint8Array): Promise<void>;
+    recordConsumption(groupId: Uint8Array, ref: Uint8Array, adoptionTag?: string): Promise<void>;
     /** Retries idempotent retirement for receipts backed by durable adopted groups. */
     finalizeConsumptions(): Promise<void>;
     /** Clears all entries (local and tracked) from the store. */

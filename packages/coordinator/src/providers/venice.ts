@@ -77,7 +77,7 @@ const DEFAULT_MAX_TOKENS = 4096;
  *
  * Every field defaults to what this adapter has always sent, so a model nobody
  * has characterised is requested byte-for-byte as before —
- * `deepseek-v4-flash-0731`, the deployed scorer, included. Per-model rather than
+ * `deepseek-v4-1-flash-1214`, the default scorer, included. Per-model rather than
  * per-role because these are properties of the MODEL, and one adapter instance
  * serves every role that routes to Venice; `completeStructured` only knows which
  * model it was handed.

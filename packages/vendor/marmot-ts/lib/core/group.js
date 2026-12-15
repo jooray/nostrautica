@@ -4,7 +4,7 @@ import { appDataDictionaryExtensionType, createGroup as MLSCreateGroup, } from "
 import { marmotAuthService } from "./auth-service.js";
 import { defaultMarmotClientConfig } from "./client-config.js";
 import { marmotRequiredCapabilitiesExtension } from "./capabilities.js";
-import { adminPolicyEntry, encryptedMediaEntry, getEncryptedMediaPolicy, GROUP_ENCRYPTED_MEDIA_V2_COMPONENT_ID, appComponentsEntry, DEFAULT_GROUP_COMPONENT_IDS, GROUP_LIFECYCLE_COMPONENT_ID, groupLifecycleEntry, groupProtocolLifecycleValues, groupProfileEntry, makeAppComponentsExtension, nostrRoutingEntry, } from "./components/index.js";
+import { adminPolicyEntry, encryptedMediaBlossomDefault, encryptedMediaEntry, getEncryptedMediaPolicy, GROUP_ENCRYPTED_MEDIA_V2_COMPONENT_ID, appComponentsEntry, DEFAULT_GROUP_COMPONENT_IDS, GROUP_LIFECYCLE_COMPONENT_ID, groupLifecycleEntry, groupProtocolLifecycleValues, groupProfileEntry, makeAppComponentsExtension, nostrRoutingEntry, } from "./components/index.js";
 import { getCredentialPubkey } from "./credential.js";
 /** Thrown when caller-supplied GroupContext extensions are invalid. */
 export class InvalidGroupContextExtensionError extends Error {
@@ -90,8 +90,14 @@ export async function createSimpleGroup(creatorKeyPackage, ciphersuiteImpl, grou
         }),
         adminPolicyEntry(adminPubkeys),
     ];
-    if (options?.encryptedMedia)
-        components.push(encryptedMediaEntry(options.encryptedMedia));
+    if (options?.encryptedMedia && options.mediaEndpoints)
+        throw new Error("Pass either encryptedMedia or mediaEndpoints, not both");
+    const mediaPolicy = options?.encryptedMedia ??
+        (options?.mediaEndpoints
+            ? encryptedMediaBlossomDefault(options.mediaEndpoints)
+            : undefined);
+    if (mediaPolicy)
+        components.push(encryptedMediaEntry(mediaPolicy));
     const relays = options?.relays ?? [];
     if (relays.length > 0) {
         components.push(nostrRoutingEntry({ nostrGroupId: randomBytes(32), relays }));

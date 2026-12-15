@@ -1,6 +1,7 @@
 /** @public */
 export const unsafeTestingAuthenticationService = {
-    async validateCredential(_credential, _signaturePublicKey) {
-        return true;
+    async validateCredentialBatch(_batches) {
+        return { kind: "ok" };
     },
+    batchSize: 32,
 };

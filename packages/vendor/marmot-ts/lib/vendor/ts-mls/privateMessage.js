@@ -28,19 +28,19 @@ export const privateContentAADDecoder = mapDecoders([varLenDataDecoder, uint64De
 export function privateMessageContentDecoder(contentType) {
     switch (contentType) {
         case contentTypes.application:
-            return rWithPaddingDecoder(mapDecoders([varLenDataDecoder, varLenDataDecoder], (applicationData, signature) => ({
+            return decoderWithPadding(mapDecoders([varLenDataDecoder, varLenDataDecoder], (applicationData, signature) => ({
                 contentType,
                 applicationData,
                 auth: { contentType, signature },
             })));
         case contentTypes.proposal:
-            return rWithPaddingDecoder(mapDecoders([proposalDecoder, varLenDataDecoder], (proposal, signature) => ({
+            return decoderWithPadding(mapDecoders([proposalDecoder, varLenDataDecoder], (proposal, signature) => ({
                 contentType,
                 proposal,
                 auth: { contentType, signature },
             })));
         case contentTypes.commit:
-            return rWithPaddingDecoder(mapDecoders([commitDecoder, varLenDataDecoder, framedContentAuthDataCommitDecoder], (commit, signature, auth) => ({
+            return decoderWithPadding(mapDecoders([commitDecoder, varLenDataDecoder, framedContentAuthDataCommitDecoder], (commit, signature, auth) => ({
                 contentType,
                 commit,
                 auth: { ...auth, signature, contentType },
@@ -103,7 +103,7 @@ function encoderWithPadding(encoder, config) {
         ];
     };
 }
-function rWithPaddingDecoder(decoder) {
+function decoderWithPadding(decoder) {
     return (bytes, offset) => {
         const result = decoder(bytes, offset);
         if (result === undefined)

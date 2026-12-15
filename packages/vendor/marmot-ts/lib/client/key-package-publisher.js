@@ -5,7 +5,23 @@ import { createCredential } from "../core/credential.js";
 import { createDeleteKeyPackageEvent, createKeyPackageEvent, } from "../core/key-package-event.js";
 import { generateKeyPackage, } from "../core/key-package.js";
 import { logger } from "../utils/debug.js";
-import { KeyPackagePublishError } from "./key-package-errors.js";
+/**
+ * No requested relay acknowledged a KeyPackage publication or deletion.
+ * Responses retain rejection/uncertainty details; the signed event is provided
+ * for inspection. This error does not imply that no relay observed the event.
+ */
+export class KeyPackagePublishError extends Error {
+    event;
+    relays;
+    responses;
+    constructor(event, relays, responses) {
+        super("No requested relay acknowledged the key package event");
+        this.event = event;
+        this.relays = relays;
+        this.responses = responses;
+        this.name = "KeyPackagePublishError";
+    }
+}
 /**
  * The native-sensitive boundary of key package management: generates key
  * package material, builds and signs the kind-30443 advertisement event, and
@@ -44,6 +60,7 @@ export class KeyPackagePublisher {
             ciphersuiteImpl,
             signatureKeyPair: await this.#getSignatureKeyPair?.(ciphersuiteImpl),
             capabilities: this.#capabilities,
+            cryptoProvider: this.#cryptoProvider,
             isLastResort: options?.isLastResort,
             signer: this.#signer,
         });
@@ -57,7 +74,6 @@ export class KeyPackagePublisher {
         const eventTemplate = await createKeyPackageEvent({
             keyPackage: options.keyPackage,
             identifier: options.identifier,
-            relays: options.relays,
             client: options.client,
             protected: options.protected,
         });
@@ -78,6 +94,10 @@ export class KeyPackagePublisher {
         await this.#publishAcknowledged(relays, signed);
         this.#log("published delete event %s for %d events", signed.id, events.length);
         return signed;
+    }
+    /** Replays an existing signed advertisement unchanged and requires a requested relay ACK. */
+    async republish(event, relays) {
+        await this.#publishAcknowledged(relays, event);
     }
     async #publishAcknowledged(relays, event) {
         const responses = await this.#network.publish(relays, event);

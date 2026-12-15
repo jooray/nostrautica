@@ -1,4 +1,5 @@
 import type { GroupBlossomImagePresent } from "../../core/components/blossom-image.js";
+import { type BlossomAuthEncoding } from "./media-blob-transport.js";
 export interface GroupImageTransportRequest {
     url: string;
     method: "GET" | "PUT";
@@ -26,7 +27,12 @@ export declare const fetchGroupImageTransport: GroupImageTransport;
 /** Validate before policy or transport; only origin-root profile paths contact HTTP. */
 export declare function validateGroupImageRequestUrl(value: string, method: "GET" | "PUT"): void;
 export declare function normalizeGroupImageEndpoint(value: string): string;
-export declare function createGroupImageUploadAuthorization(endpoint: string, metadata: GroupBlossomImagePresent): string;
+/**
+ * Sign the image-scoped upload authorization. `base64` (standard, padded) is
+ * what deployed Blossom servers decode; `base64url` (unpadded) is the BUD-11
+ * form for servers that only accept that.
+ */
+export declare function createGroupImageUploadAuthorization(endpoint: string, metadata: GroupBlossomImagePresent, encoding?: BlossomAuthEncoding): string;
 /** Reject changed or broadened image credentials before any external contact. */
 export declare function validateGroupImageUploadRequest(request: Pick<GroupImageTransportRequest, "url" | "method" | "headers" | "body">): void;
 export declare function validateGroupImageUploadResponse(response: GroupImageTransportResponse, endpoint: string, hash: string, size: number): void;

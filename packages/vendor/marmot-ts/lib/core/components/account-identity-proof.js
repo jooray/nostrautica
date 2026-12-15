@@ -25,7 +25,7 @@ import { isReusableKeyPackage } from "../key-package-dictionary.js";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bytesToNumberBE } from "@noble/curves/utils.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { appDataDictionaryExtensionType, defaultCredentialTypes, defaultExtensionTypes, getAppDataDictionary, getGroupMembers, } from "../../vendor/ts-mls/index.js";
+import { appDataDictionaryExtensionType, ciphersuites, defaultCredentialTypes, defaultExtensionTypes, getAppDataDictionary, getGroupMembers, } from "../../vendor/ts-mls/index.js";
 import { AuthorizationProofError, decodeAuthorizationProof, encodeAuthorizationProof, produceAuthorizationProof, verifyAuthorizationProof, } from "../authorization-proof.js";
 import { BinaryReader } from "../binary.js";
 import { decodeComponentsList } from "./app-components-list.js";
@@ -37,21 +37,32 @@ const ACCOUNT_IDENTITY_PROOF_EVENT_KIND = 450;
 /** The fixed content string of the kind-450 proof event (spec-mandated). */
 const ACCOUNT_IDENTITY_PROOF_CONTENT = "Authorize this MLS leaf key for my Marmot account";
 /**
- * MLS signature scheme code points (RFC 9420 / IANA TLS SignatureScheme), keyed by MLS
- * ciphersuite id. Re-homed verbatim from the verified `MLS_SIGNATURE_SCHEME_BY_CIPHERSUITE`
- * table of the deleted legacy proof module (`ef756c8`) per the research
- * "Don't Hand-Roll" guidance — these values are already verified against
- * `refs/mdk` `ciphersuite.signature_algorithm() as u16` and must not be re-derived.
+ * IANA TLS SignatureScheme code points, keyed by the signature algorithm suffix
+ * of a ts-mls ciphersuite name (`MLS_..._Ed25519`). The RFC 9420 values match
+ * `refs/mdk` `ciphersuite.signature_algorithm() as u16`. The ML-DSA values
+ * (`mldsa44` `0x0904`, `mldsa65` `0x0905`, `mldsa87` `0x0906`) are the ones
+ * draft-ietf-tls-mldsa requests from IANA.
  */
-const MLS_SIGNATURE_SCHEME_BY_CIPHERSUITE = {
-    1: 0x0807, // Ed25519
-    2: 0x0403, // ecdsa_secp256r1_sha256
-    3: 0x0807, // Ed25519 (duplicates 1)
-    4: 0x0808, // Ed448
-    5: 0x0603, // ecdsa_secp521r1_sha512
-    6: 0x0808, // Ed448 (duplicates 4)
-    7: 0x0503, // ecdsa_secp384r1_sha384
+const SIGNATURE_SCHEME_BY_ALGORITHM = {
+    Ed25519: 0x0807,
+    Ed448: 0x0808,
+    P256: 0x0403, // ecdsa_secp256r1_sha256
+    P384: 0x0503, // ecdsa_secp384r1_sha384
+    P521: 0x0603, // ecdsa_secp521r1_sha512
+    MLDSA44: 0x0904, // mldsa44
+    MLDSA65: 0x0905, // mldsa65
+    MLDSA87: 0x0906, // mldsa87
 };
+/**
+ * MLS signature scheme code point of every ciphersuite ts-mls implements,
+ * derived from the ciphersuite registry. A ciphersuite whose signature
+ * algorithm has no known code point is absent and therefore unsupported.
+ */
+const MLS_SIGNATURE_SCHEME_BY_CIPHERSUITE = new Map(Object.entries(ciphersuites).flatMap(([name, id]) => {
+    const algorithm = name.slice(name.lastIndexOf("_") + 1);
+    const scheme = SIGNATURE_SCHEME_BY_ALGORITHM[algorithm];
+    return scheme === undefined ? [] : [[id, scheme]];
+}));
 /** Formats a `uint16` as `0x` followed by exactly four lowercase hexadecimal digits. */
 function toHex4(value) {
     return `0x${value.toString(16).padStart(4, "0")}`;
@@ -65,9 +76,18 @@ export class AccountIdentityProofError extends Error {
         this.name = "AccountIdentityProofError";
     }
 }
+/**
+ * Whether a Marmot account identity proof can be produced and verified under
+ * `ciphersuite`, which every Marmot KeyPackage and leaf needs. False for
+ * ciphersuites whose signature algorithm has no known TLS SignatureScheme
+ * code point.
+ */
+export function supportsAccountIdentityProof(ciphersuite) {
+    return MLS_SIGNATURE_SCHEME_BY_CIPHERSUITE.has(ciphersuite);
+}
 /** Returns the MLS signature scheme code point for a ciphersuite id. */
 export function mlsSignatureSchemeForCiphersuite(ciphersuite) {
-    const scheme = MLS_SIGNATURE_SCHEME_BY_CIPHERSUITE[ciphersuite];
+    const scheme = MLS_SIGNATURE_SCHEME_BY_CIPHERSUITE.get(ciphersuite);
     if (scheme === undefined)
         throw new AccountIdentityProofError(`unknown MLS signature scheme for ciphersuite ${ciphersuite}`, "ciphersuite-mismatch");
     return scheme;
@@ -128,7 +148,8 @@ const LEGACY_ACCOUNT_IDENTITY_PROOF_EXTENSION_TYPE = 0xf2f1;
 /**
  * Signature-key byte lengths a scheme accepts. Ed25519/Ed448 (`0x0807`/`0x0808`) have one
  * valid length; the ECDSA schemes accept both noble's default compressed SEC1 output and
- * MLS/OpenMLS's uncompressed SEC1 form (planning-time fact, RESEARCH).
+ * MLS/OpenMLS's uncompressed SEC1 form (planning-time fact, RESEARCH). An ML-DSA-87 public
+ * key is 2592 bytes (FIPS 204).
  */
 const SIGNATURE_KEY_LENGTHS_BY_SCHEME = {
     0x0807: [32],
@@ -136,6 +157,9 @@ const SIGNATURE_KEY_LENGTHS_BY_SCHEME = {
     0x0403: [33, 65],
     0x0503: [49, 97],
     0x0603: [67, 133],
+    0x0904: [1312],
+    0x0905: [1952],
+    0x0906: [2592],
 };
 /**
  * Raw-parses `app_data_dictionary` extension bytes as an MLS vector of

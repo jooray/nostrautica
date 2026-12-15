@@ -1,23 +1,32 @@
 import { bytesToHex } from "applesauce-core/helpers/event";
 import { EventEmitter } from "eventemitter3";
-import { defaultCryptoProvider, encode, mlsMessageEncoder, protocolVersions, wireformats, } from "../../vendor/ts-mls/index.js";
+import { defaultCryptoProvider, encode, getCredentialFromLeafIndex, mlsMessageEncoder, protocolVersions, wireformats, } from "../../vendor/ts-mls/index.js";
 import { watchCurrent } from "../../utils/watch-current.js";
 import { getGroupMemberPubkeys } from "../../core/group-members.js";
 import { mayReleaseOutbound } from "../../core/convergence-status.js";
 import { groupLifecycleStates } from "../../core/group-lifecycle.js";
 import { commitDigest } from "../../core/convergence.js";
+import { buildCommitHistory, } from "./commit-history.js";
 import { buildForkTreeView } from "./fork-tree-view.js";
 import { logger } from "../../utils/debug.js";
 import { getMarmotGroupInfo, } from "../../core/client-state.js";
 import { evaluateKeyPackageForGroup, } from "../../core/key-package-eligibility.js";
-import { InMemoryKeyValueStore } from "../../extra/in-memory-key-value-store.js";
-import { PendingPublicationStore } from "../runtime/pending-publication.js";
+import { PendingPublicationStore } from "../storage/pending-publication.js";
 import { GroupRuntime } from "../runtime/group-runtime.js";
 import { linkPublicationRetention } from "../runtime/publication-retention.js";
-import { GroupSession, ingestResultDisposition, } from "../session/group-session.js";
+import { GroupSession, ingestResultDisposition, redactExpiredResult, } from "../session/group-session.js";
 import { NostrWelcomeDelivery } from "../transport/nostr/welcome-delivery.js";
 import { GroupImageService } from "./group-image-service.js";
 import { GroupMediaService, } from "./group-media-service.js";
+import { MarmotRumorStore } from "../storage/rumor-store.js";
+import { observableMessages } from "../storage/database/observable-messages.js";
+import { SessionDatabase } from "../session/session-database.js";
+import { MemoryGroupDatabases } from "../storage/database/memory.js";
+import { GroupHistoryTree as HistoryTree } from "../../engine/history-tree.js";
+import { serializeClientState } from "../../core/client-state.js";
+import { groupTreeStore } from "../storage/database/group-batch.js";
+import { ConvergenceEffectLedger } from "../storage/wrapper-ledger.js";
+import { getCredentialPubkey } from "../../core/credential.js";
 export { createAdminCommitPolicyCallback } from "../../engine/admin-policy.js";
 /** An error that is thrown when a group has no relays available to send messages. */
 export class NoGroupRelaysError extends Error {
@@ -69,7 +78,6 @@ export function selectFairQueuedStateIntent(queue, settledQueueLength) {
 }
 /**
  * The main class for interacting with a MLS group
- * @template THistory - The type of the history store to use for the group, must implement the {@link BaseGroupHistory} interface. (Default is no history store)
  */
 export class MarmotGroup extends EventEmitter {
     #snapshot;
@@ -148,7 +156,11 @@ export class MarmotGroup extends EventEmitter {
             members: sameState && previous?.status === status
                 ? previous.members
                 : Object.freeze(status === "disbanded" ? [] : getGroupMemberPubkeys(state)),
-            epoch: state.groupContext.epoch,
+            // A disbanded group ended at its disband commit's epoch, which members
+            // that never merged that commit do not reach in their retained state.
+            epoch: status === "disbanded"
+                ? BigInt(this.session.terminalTombstone.selectedEpoch)
+                : state.groupContext.epoch,
             lifecycle,
             convergenceStatus,
             welcomeDeliveries,
@@ -161,21 +173,32 @@ export class MarmotGroup extends EventEmitter {
             this.emit("changed", this);
     }
     /** The key-value backend where serialized group state bytes are persisted */
-    store;
+    /** This group's database. */
+    database;
     /** The signer used for the clients identity */
     signer;
     /** The ciphersuite implementation to use for the group */
     ciphersuite;
     /** The nostr relay pool to use for the group */
     network;
-    /** The storage interface for the groups application message history */
-    history;
-    /** The storage interface for the groups media */
-    media;
+    /** The group's decrypted application messages (rumors). */
+    store;
     /** Protocol state owner for this group. Prefer this over convenience methods. */
-    session;
+    #session;
+    get session() {
+        return this.#session;
+    }
     /** Runtime publisher for driving session effects through transport. */
-    runtime;
+    #runtime;
+    get runtime() {
+        return this.#runtime;
+    }
+    #options;
+    #sessionDatabase;
+    #generation = 0;
+    #adopting = false;
+    #adoptionFinished;
+    #ingestions = 0;
     /** Optional media helper for group encrypted attachments. */
     mediaService;
     /** Dedicated canonical group-image source and retrieval service. */
@@ -186,20 +209,23 @@ export class MarmotGroup extends EventEmitter {
         return this.#closeController.signal;
     }
     /**
+     * Aborted when this facade is unloaded or destroyed, but not when the group
+     * is removed or disbanded: work on its stored history (media downloads)
+     * continues.
+     *
+     * @internal
+     */
+    get disposedSignal() {
+        return this.#watchController.signal;
+    }
+    /**
      * Outbound intents held while convergence is not `Settled` (B5). Each entry
      * keeps the caller's promise open until the intent is built, encrypted, and
      * published at drain time — so a commit is regenerated against the canonical
      * post-settle state and never reuses a pre-selection staged commit.
      */
     #outboundQueue = [];
-    /** Persisted removed-inactive marker store (D-12); see {@link MarmotGroupOptions.removedMarkerStore}. */
-    #removedMarkerStore;
-    /**
-     * In-memory realization fallback used only when {@link #removedMarkerStore}
-     * is not configured — keeps `#realizeRemovalIfNeeded` idempotent within a
-     * single process even without persistence (documented degradation).
-     */
-    #removalRealizedInMemory = false;
+    #localCommit;
     /** Same-instance serialization for the marker transaction and public event. */
     #removalRealizationInFlight;
     /** Project-owned metadata for safe `removed` dispatch; never reads emitter internals. */
@@ -315,10 +341,6 @@ export class MarmotGroup extends EventEmitter {
     get profileSupport() {
         return this.session.profileSupport;
     }
-    /** Group-scoped durable key for removal realization state. */
-    get #removedMarkerKey() {
-        return `${this.idStr}/removed`;
-    }
     /**
      * The group's lifecycle state (`group-state.md`). A new local commit may only
      * be prepared while `Stable`; the commit flow moves through `PendingPublish`
@@ -377,6 +399,17 @@ export class MarmotGroup extends EventEmitter {
      */
     forkTreeView() {
         return buildForkTreeView(this.session.historyTree, bytesToHex(this.state.confirmationTag));
+    }
+    /**
+     * The commit behind each epoch on the canonical history, oldest first: who
+     * committed it and what it changed (members added, removed or left, key
+     * updates, group metadata components). Reads only retained history, so it
+     * starts at the oldest epoch retention kept; that entry omits `changes`
+     * because the state before it is gone. Fields that cannot be resolved are
+     * omitted rather than guessed.
+     */
+    commitHistory() {
+        return buildCommitHistory(this.session.historyTree, bytesToHex(this.state.confirmationTag));
     }
     /**
      * Group transport events received but not yet decrypted/processed into the
@@ -560,115 +593,345 @@ export class MarmotGroup extends EventEmitter {
     }
     constructor(state, options) {
         super();
-        this.store = options.store;
+        // Loaded cryptographic history belongs only to the initial session, never
+        // to the reusable facade's construction template.
+        this.#options = {
+            ...options,
+            retained: undefined,
+            historyTree: undefined,
+        };
+        this.database = observableMessages(options.database).database;
         this.signer = options.signer;
         this.ciphersuite = options.ciphersuite;
         this.network = options.network;
-        this.#removedMarkerStore = options.removedMarkerStore;
-        if (options.history) {
-            if (typeof options.history === "function") {
-                this.history = options.history(state.groupContext.groupId);
-            }
-            else {
-                this.history = options.history;
-            }
-        }
-        else {
-            this.history = undefined;
-        }
-        this.session = new GroupSession({
+        this.store = new MarmotRumorStore(this.database);
+        this.#sessionDatabase = new SessionDatabase(this.database);
+        this.#session = this.#createSession(state, options, this.#sessionDatabase);
+        this.idStr = bytesToHex(this.id);
+        this.log = logger.extend(`group:${this.idStr.slice(0, 8)}`);
+        this.#runtime = this.#createRuntime(this.session, this.#sessionDatabase);
+        this.mediaService = new GroupMediaService({
+            assertOpen: () => this.session.assertOutboundOpen(),
+            getState: () => this.state,
+            getCiphersuite: () => this.ciphersuite,
+            getRetainedStates: () => this.session.retainedStates(),
+        });
+        // Like stored attachments, the current image stays readable after the
+        // group is removed or disbanded; unload or destroy closes it.
+        this.image = new GroupImageService({
+            getState: () => this.state,
+            isClosed: () => this.disposedSignal.aborted || this.session.destroyed,
+            ...(options.mediaStore ? { cache: options.mediaStore } : {}),
+        });
+        this.#snapshotReady = true;
+        this.#refreshSnapshot();
+    }
+    /**
+     * Only the current group image is cached: a superseded one (replaced,
+     * cleared, URL selected, fork switch) is deleted at once. Internal, so app
+     * listeners cannot turn it off.
+     */
+    #pruneImages() {
+        void this.image
+            .pruneSuperseded()
+            .catch((error) => this.log("pruning superseded group images failed: %o", error));
+    }
+    #createSession(state, options, database, generation = this.#generation) {
+        const current = () => generation === this.#generation && !this.#adopting;
+        return new GroupSession({
             state,
             ciphersuite: this.ciphersuite,
-            store: this.store,
-            ingestStateStore: options.ingestStateStore,
-            lifecycleStore: options.lifecycleStore,
-            rewindStore: options.rewindStore,
-            removedMarkerStore: options.removedMarkerStore,
+            database: database.database,
+            assertAdmission: () => database.assertOpen(),
+            dropDatabase: options.dropDatabase,
             retained: options.retained,
             historyTree: options.historyTree,
             convergencePolicy: options.convergencePolicy,
             ingestionPool: options.ingestionPool,
-            history: this.history,
             now: options.now,
             settlementQuiescenceMs: options.settlementQuiescenceMs,
             scheduler: options.scheduler,
             audit: options.audit,
             auditContext: options.auditContext,
             // When the quiescence window elapses, release any queued outbound (B5).
-            onSettleCheck: () => this.#settleAndDrive(),
-            onChanged: () => this.#refreshSnapshot(),
+            onSettleCheck: () => {
+                if (current())
+                    return this.#settleAndDrive();
+                return undefined;
+            },
+            onChanged: () => {
+                if (current())
+                    this.#refreshSnapshot();
+            },
             onStateChanged: (newState) => {
+                if (!current())
+                    return;
                 this.#stateRevision++;
                 this.#refreshSnapshot();
+                this.#pruneImages();
                 this.emit("stateChanged", newState);
             },
-            onStateSaved: () => this.emit("stateSaved", this),
-            onApplicationMessage: (message) => this.emit("applicationMessage", message),
-            onHistoryError: (error) => this.emit("historyError", error),
+            onStateSaved: () => {
+                if (current())
+                    this.emit("stateSaved", this);
+            },
+            onApplicationMessage: (message) => {
+                if (current())
+                    this.emit("applicationMessage", message);
+            },
+            onHistoryError: (error) => {
+                if (current())
+                    this.emit("historyError", error);
+            },
             onHistoryChanged: () => {
+                if (!current())
+                    return;
                 this.#refreshSnapshot();
                 this.emit("historyChanged", this);
             },
         });
-        if (options.media) {
-            if (typeof options.media === "function") {
-                this.media = options.media(this.id);
-            }
-            else {
-                this.media = options.media;
-            }
-        }
-        else {
-            this.media = undefined;
-        }
-        this.idStr = bytesToHex(this.id);
-        this.log = logger.extend(`group:${this.idStr.slice(0, 8)}`);
-        const publicationStore = options.rewindStore ?? new InMemoryKeyValueStore();
-        this.runtime = new GroupRuntime({
+    }
+    #createRuntime(session, database) {
+        const options = this.#options;
+        const runtime = new GroupRuntime({
             welcomeDelivery: new NostrWelcomeDelivery({
                 signer: this.signer,
                 network: this.network,
             }),
             pendingPublications: new PendingPublicationStore({
-                getItem: (key) => publicationStore.getItem(key),
-                setItem: async (key, value) => {
-                    await this.session.persistPublication(() => publicationStore.setItem(key, value));
-                    return value;
-                },
-                removeItem: (key) => this.session.persistPublication(() => publicationStore.removeItem(key)),
-                keys: () => publicationStore.keys(),
-                clear: () => this.session.persistPublication(() => publicationStore.clear()),
-            }, this.idStr),
-            restorePending: (pending) => this.session.restorePendingPublication(pending),
-            isApplied: (pending) => bytesToHex(this.state.confirmationTag) ===
+                get: () => session.database.publication(),
+                set: (row) => session.persistPublication(() => session.database.transaction((tx) => tx.setPublication(row))),
+            }),
+            restorePending: (pending) => session.restorePendingPublication(pending),
+            isApplied: (pending) => bytesToHex(session.state.confirmationTag) ===
                 bytesToHex(pending.newState.confirmationTag),
             getNetwork: () => this.network,
-            getRelays: () => this.relays,
+            getRelays: () => session.groupData?.relays,
             getGroupRef: () => this.idStr,
-            getGroupData: () => this.groupData,
-            assertOpen: () => this.session.assertOutboundOpen(),
-            confirmPublished: (pending) => this.session.confirmPublished(pending),
-            publishFailed: (pending) => this.session.publishFailed(pending),
-            save: () => this.save(),
+            getGroupData: () => session.groupData,
+            assertOpen: () => {
+                database.assertOpen();
+                session.assertOutboundOpen();
+            },
+            confirmPublished: (pending) => {
+                database.assertOpen();
+                return session.confirmPublished(pending);
+            },
+            publishFailed: (pending) => session.publishFailed(pending),
+            save: () => {
+                database.assertOpen();
+                return this.#isCurrent(session) ? this.save() : session.save();
+            },
             log: this.log,
             audit: options.audit,
             auditContext: options.auditContext,
         });
-        linkPublicationRetention(this.runtime, this.session);
-        this.mediaService = new GroupMediaService({
-            media: this.media,
-            assertOpen: () => this.session.assertOutboundOpen(),
-            getState: () => this.state,
-            getCiphersuite: () => this.ciphersuite,
-            getRetainedStates: () => this.session.retainedStates(),
+        linkPublicationRetention(runtime, session);
+        return runtime;
+    }
+    /**
+     * Explicitly discards a removed copy's cryptographic history and installs a
+     * validated, newer Welcome. The facade, decrypted history and watchers survive.
+     * Welcome authentication/authorization belongs to the caller's tentative join.
+     * This is not repair-by-Welcome for an active copy (protocol-core/joining.md).
+     * @internal
+     */
+    async rejoinFromWelcome(state, options = {}) {
+        if (this.#adopting)
+            throw new Error("Group rejoin already in progress");
+        if (this.#ingestions > 0)
+            throw new Error("Group ingestion must be fully drained before rejoining");
+        state = structuredClone(state);
+        this.session.assertOpen();
+        if (this.closedSignal.aborted)
+            throw new Error("Group closed");
+        const validate = () => {
+            if (this.status !== "removed" ||
+                this.state.groupActiveState.kind !== "removedFromGroup")
+                throw new Error("Only a removed group can rejoin from a Welcome");
+            if (bytesToHex(state.groupContext.groupId) !== this.idStr)
+                throw new Error("Rejoin Welcome group id mismatch");
+            if (state.groupContext.cipherSuite !== this.state.groupContext.cipherSuite)
+                throw new Error("Rejoin Welcome ciphersuite mismatch");
+            if (state.groupActiveState.kind !== "active")
+                throw new Error("Rejoin Welcome must contain active membership");
+            const removal = this.session.removalEvidence;
+            const removalEpoch = removal
+                ? BigInt(removal.parentEpoch) + 1n
+                : this.state.groupContext.epoch + 1n;
+            if (state.groupContext.epoch <= this.state.groupContext.epoch ||
+                state.groupContext.epoch <= removalEpoch)
+                throw new Error("Rejoin Welcome must be newer than the removed copy");
+        };
+        validate();
+        this.#adopting = true;
+        let finishAdoption;
+        this.#adoptionFinished = new Promise((resolve) => {
+            finishAdoption = resolve;
         });
-        this.image = new GroupImageService({
-            getState: () => this.state,
-            getRetainedStates: () => this.session.retainedStates(),
-            isClosed: () => this.closedSignal.aborted || this.session.destroyed,
-        });
-        this.#snapshotReady = true;
-        this.#refreshSnapshot();
+        const previous = this.session;
+        const previousDatabase = this.#sessionDatabase;
+        let staged;
+        let stagedDatabase;
+        let committed = false;
+        try {
+            await previous.hydrateLifecycleEvidence();
+            validate();
+            const ownIdentity = getCredentialPubkey(getCredentialFromLeafIndex(state.ratchetTree, state.privatePath.leafIndex));
+            const localIdentity = await this.signer.getPublicKey();
+            if (ownIdentity !== localIdentity ||
+                (previous.removalEvidence &&
+                    previous.removalEvidence.localIdentity !== localIdentity))
+                throw new Error("Rejoin Welcome local member identity mismatch");
+            // Fence all old transactions, including adapter-queued transactions, and
+            // wait until none can overlap the replacement commit.
+            await previous.readyForHistory();
+            await previousDatabase.pause();
+            validate();
+            const memory = await new MemoryGroupDatabases().open(this.idStr);
+            stagedDatabase = new SessionDatabase(memory);
+            // Never carry historical receiver keys, retained states, forks or pending
+            // proposals across this membership boundary.
+            const fresh = structuredClone(state);
+            fresh.historicalReceiverData.clear();
+            fresh.unappliedProposals = {};
+            staged = this.#createSession(fresh, { ...this.#options, retained: undefined, historyTree: undefined }, stagedDatabase, this.#generation + 1);
+            await staged.hydrateLifecycleEvidence();
+            await staged.save(true);
+            const runtime = this.#createRuntime(staged, stagedDatabase);
+            await runtime.hydratePublication();
+            const record = await memory.group();
+            const history = [];
+            for (const node of await memory.history.nodes()) {
+                const row = await memory.history.get(node.tag);
+                if (!row)
+                    throw new Error("GroupHistoryTree: staged row missing");
+                history.push(row);
+            }
+            const purge = await HistoryTree.stagePurge(groupTreeStore(this.database));
+            if ((await this.database.group()).disbandTombstone)
+                throw new GroupTerminalError();
+            const oldRelays = this.relays ?? [];
+            const serialized = serializeClientState(fresh);
+            await options.beforeAdopt?.();
+            if (previous.destroyed || this.closedSignal.aborted)
+                throw new Error("Group closed");
+            validate();
+            await this.database.transaction(async (tx) => {
+                const current = await tx.group();
+                if (current.disbandTombstone)
+                    throw new GroupTerminalError();
+                for (const tag of purge.deletes)
+                    await tx.history.delete(tag);
+                for (const row of history)
+                    await tx.history.put(row);
+                await tx.disbandCandidates.clear();
+                await tx.setPublication(null);
+                await tx.wrappers.deleteBelow(Number.MAX_SAFE_INTEGER);
+                await ConvergenceEffectLedger.clear(tx);
+                // Preserve rumor rows and non-secret delivery attribution, not replay
+                // material that can be re-adopted by the discarded branch.
+                for (const row of await tx.deliveries.withWitness())
+                    await tx.deliveries.delete(row.id);
+                for (const row of await tx.deliveries.withEvidence()) {
+                    const { evidence: _evidence, ...attribution } = row;
+                    await tx.deliveries.put(attribution);
+                }
+                const relays = tx.backfill.all
+                    ? (await tx.backfill.all()).map((row) => row.relay)
+                    : [...oldRelays, ...(staged.groupData?.relays ?? [])];
+                for (const relay of relays)
+                    await tx.backfill.delete(relay);
+                await tx.updateGroup({
+                    state: serialized,
+                    adoptionIds: options.adoptionId
+                        ? [...new Set([...(current.adoptionIds ?? []), options.adoptionId])]
+                        : current.adoptionIds,
+                    historyRoot: record.historyRoot ?? null,
+                    registryState: null,
+                    removed: null,
+                    removal: null,
+                    disbandRequest: null,
+                    disbandConvergence: null,
+                    disbandTombstone: null,
+                });
+                if (previous.destroyed || this.closedSignal.aborted)
+                    throw new Error("Group closed");
+            });
+            // No awaits between durable installation and publishing the new owner.
+            committed = true;
+            previousDatabase.revoke();
+            stagedDatabase.activate(this.database);
+            this.#session = staged;
+            this.#sessionDatabase = stagedDatabase;
+            this.#runtime = runtime;
+            this.#generation++;
+            this.#foundingWelcome = undefined;
+            this.#removalRealizationInFlight = undefined;
+            this.#rejectQueuedOutbound("Group rejoined; old outbound cancelled.");
+            this.#stateRevision++;
+            // Closing the facade can race the adapter's durable commit acknowledgement
+            // after its callback returned. A committed replacement must inherit that
+            // closure before it becomes available to any caller.
+            if (this.closedSignal.aborted) {
+                staged.beginDestroy();
+                staged.dispose();
+            }
+            try {
+                previous.beginDestroy();
+                previous.dispose();
+            }
+            catch (error) {
+                // The revoked database/callback capability is the authoritative fence;
+                // optional scheduler/resource cleanup cannot undo durable adoption.
+                this.log("retired session cleanup failed: %o", error);
+            }
+        }
+        finally {
+            this.#adopting = false;
+            if (!committed) {
+                stagedDatabase?.revoke();
+                previousDatabase.resume();
+                try {
+                    staged?.dispose();
+                }
+                catch (error) {
+                    this.log("staged session cleanup failed: %o", error);
+                }
+            }
+            finishAdoption();
+            this.#adoptionFinished = undefined;
+        }
+        if (this.closedSignal.aborted)
+            return;
+        // The new session prepared against an empty staging database. Its timer
+        // now needs to include the history preserved across the rejoin.
+        const owner = this.session;
+        try {
+            await owner.readyForHistory();
+        }
+        catch (error) {
+            // Membership is already committed. The session retries cleanup; this
+            // transient failure must not suppress adoption notifications.
+            this.log("rejoined group history cleanup failed: %o", error);
+        }
+        if (this.closedSignal.aborted || !this.#isCurrent(owner))
+            return;
+        // Observers cannot roll back an already committed cryptographic adoption.
+        for (const notify of [
+            () => this.#refreshSnapshot(),
+            () => this.#pruneImages(),
+            () => this.emit("stateChanged", this.state),
+            () => this.emit("historyChanged", this),
+            () => this.emit("stateSaved", this),
+        ]) {
+            try {
+                notify();
+            }
+            catch (error) {
+                this.log("rejoin observer failed: %o", error);
+            }
+        }
     }
     /** Creates a new {@link MarmotGroup} instance from a {@link ClientState} object */
     static async fromClientState(state, options) {
@@ -679,6 +942,7 @@ export class MarmotGroup extends EventEmitter {
             ciphersuite: cipherSuite,
         });
         try {
+            await group.session.readyForHistory();
             await group.runtime.hydratePublication();
             return group;
         }
@@ -697,18 +961,26 @@ export class MarmotGroup extends EventEmitter {
     }
     /** Consumes a durable at-most-once callback attempt; projection is authority. */
     async realizeDisbandIfNeeded() {
+        const session = this.session;
+        if (this.#adopting)
+            return;
         if (this.closedSignal.aborted)
             return;
         if (this.session.terminalTombstone)
-            for (const result of await this.session.driveConvergence()) {
+            for (const result of await session.driveConvergence()) {
+                if (!this.#isCurrent(session))
+                    return;
                 await this.#applyRemovalWithdrawal(result);
-                this.emit("ingestResult", result);
+                if (!this.#isCurrent(session))
+                    return;
+                this.emit("ingestResult", redactExpiredResult(result));
             }
-        const tombstone = await this.session.markDisbandNotificationDelivered();
+        const tombstone = await session.markDisbandNotificationDelivered();
+        if (!this.#isCurrent(session))
+            return;
         if (!tombstone)
             return;
         this.#closeController.abort();
-        this.image.close();
         this.#rejectQueuedOutbound(new GroupTerminalError());
         this.#emitDisbandedSafely(tombstone);
     }
@@ -729,13 +1001,24 @@ export class MarmotGroup extends EventEmitter {
         }
     }
     #assertNotDisbanded() {
+        if (this.#adopting)
+            throw new Error("Group rejoin in progress");
         // Destruction remains the strongest fence; retained terminal facades keep
         // their typed disband error even after releasing in-memory resources.
         if (this.session.destroyed)
             this.session.assertOpen();
         if (this.session.terminalTombstone)
             throw new GroupTerminalError();
+        if (this.closedSignal.aborted)
+            throw new Error("Group unloaded");
         this.session.assertOpen();
+    }
+    #isCurrent(session) {
+        return session === this.session && !this.#adopting;
+    }
+    #assertCurrent(session) {
+        if (!this.#isCurrent(session))
+            throw new Error("Group session was replaced or is rejoining");
     }
     /**
      * Persists any pending changes to the group state in the store.
@@ -746,24 +1029,10 @@ export class MarmotGroup extends EventEmitter {
      *   having to mutate `dirty` externally.
      */
     async save(force = false) {
-        await this.session.save(force);
-        // The canonical media view omits selectable sibling and exactly pinned
-        // branches. Load the actual tree membership before releasing owned images.
-        // Cache cleanup is optional: failed or changing captures defer retirement
-        // without turning an already successful durable save into a failure.
-        if (this.closedSignal.aborted || this.session.destroyed)
-            return;
-        const tags = this.forkTree.tags();
-        try {
-            const states = await Promise.all(tags.map((tag) => this.forkTree.stateAt(tag)));
-            if (states.some((state) => !state) ||
-                tags.join() !== this.forkTree.tags().join())
-                return;
-            this.image.retireRetained(states);
-        }
-        catch {
-            // Retry on a later successful save; never infer absence from read failure.
-        }
+        const session = this.session;
+        if (this.#adopting)
+            throw new Error("Group rejoin in progress");
+        await session.save(force);
     }
     /**
      * Re-scores the persisted fork history against the current tip and switches to
@@ -785,10 +1054,17 @@ export class MarmotGroup extends EventEmitter {
         if (this.session.destroyed)
             return;
         this.#assertNotDisbanded();
-        const results = await this.session.reconverge();
+        const session = this.session;
+        const results = await session.reconverge();
+        if (!this.#isCurrent(session))
+            return;
         for (const result of results) {
+            if (!this.#isCurrent(session))
+                return;
             await this.#applyRemovalWithdrawal(result);
-            this.emit("ingestResult", result);
+            if (!this.#isCurrent(session))
+                return;
+            this.emit("ingestResult", redactExpiredResult(result));
         }
         // A tree-fed switch can also land us ON a branch that removes us. The
         // realization obligation is state-derived (D-12), so re-assert it here;
@@ -818,6 +1094,7 @@ export class MarmotGroup extends EventEmitter {
     }
     async propose(...args) {
         this.#assertNotDisbanded();
+        const session = this.session;
         const groupData = this.groupData;
         if (!groupData)
             throw new NoMarmotGroupDataError();
@@ -833,6 +1110,7 @@ export class MarmotGroup extends EventEmitter {
             throw new Error("Proposal is undefined. This should not happen.");
         }
         const proposalArray = Array.isArray(proposals) ? proposals : [proposals];
+        this.#assertCurrent(session);
         const responses = {};
         for (const proposal of proposalArray) {
             const response = await this.sendProposal(proposal);
@@ -858,8 +1136,12 @@ export class MarmotGroup extends EventEmitter {
      */
     async submitIntent(intent) {
         this.#assertNotDisbanded();
-        await this.runtime.retryPendingPublication();
-        await this.session.hydrateLifecycleEvidence();
+        const session = this.session;
+        const runtime = this.runtime;
+        await runtime.retryPendingPublication();
+        this.#assertCurrent(session);
+        await session.hydrateLifecycleEvidence();
+        this.#assertCurrent(session);
         if (this.session.removalBlocked)
             throw new Error("Group removed or removal recovery pending");
         // Snapshot immutable expected-parent evidence before a convergence wait.
@@ -904,9 +1186,12 @@ export class MarmotGroup extends EventEmitter {
     /** Atomically enables lifecycle-v1 for a legacy group and publishes it once. */
     async enableDisbanding() {
         this.#assertNotDisbanded();
+        const session = this.session;
+        const runtime = this.runtime;
         let effects;
         try {
-            effects = await this.session.enableGroupDisbanding();
+            effects = await session.enableGroupDisbanding();
+            this.#assertCurrent(session);
         }
         catch (error) {
             const message = errorMessage(error);
@@ -920,7 +1205,7 @@ export class MarmotGroup extends EventEmitter {
         if (effects.publish.length === 0)
             return { kind: "alreadyEnabled" };
         try {
-            const [publication] = await this.runtime.publishEffects(effects);
+            const [publication] = await runtime.publishEffects(effects);
             if (!publication)
                 return {
                     kind: "rejected",
@@ -936,22 +1221,31 @@ export class MarmotGroup extends EventEmitter {
     /** Persists irreversible intent, publishes one candidate, and retains it until selection. */
     async disband() {
         this.#assertNotDisbanded();
-        const existing = await this.session.disbandRequest();
+        const session = this.session;
+        const runtime = this.runtime;
+        const existing = await session.disbandRequest();
+        this.#assertCurrent(session);
         if (existing?.status === "failed")
             return { kind: "failed", reason: existing.reason };
         let effects;
         try {
-            effects = await this.session.requestDisband();
+            effects = await session.requestDisband();
+            this.#assertCurrent(session);
         }
         catch (error) {
             const message = errorMessage(error);
             return {
                 kind: "rejected",
-                reason: /not enabled/i.test(message) ? "notEnabled" : "legality",
+                reason: /not enabled/i.test(message)
+                    ? "notEnabled"
+                    : /only an active group admin/i.test(message)
+                        ? "notAdmin"
+                        : "legality",
                 error: message,
             };
         }
-        const request = await this.session.disbandRequest();
+        const request = await session.disbandRequest();
+        this.#assertCurrent(session);
         if (request?.status === "failed")
             return { kind: "failed", reason: request.reason };
         if (!request)
@@ -963,7 +1257,7 @@ export class MarmotGroup extends EventEmitter {
         if (effects.publish.length === 0)
             return { kind: "pending", request };
         try {
-            const [publication] = await this.runtime.publishEffects(effects);
+            const [publication] = await runtime.publishEffects(effects);
             if (!publication)
                 return { kind: "pending", request };
             return { kind: "acknowledged", request, publication };
@@ -974,6 +1268,28 @@ export class MarmotGroup extends EventEmitter {
     }
     /** Builds + publishes an intent's effects immediately (no gating). */
     async #sendNow(intent) {
+        if (intent.kind !== "commit" && intent.kind !== "selfUpdate")
+            return this.#publishIntent(intent);
+        const session = this.session;
+        if (this.#localCommit) {
+            // The preceding publication may select a new epoch or change convergence.
+            // Re-enter admission before preparing another commit against that state.
+            await this.#localCommit.catch(() => { });
+            this.#assertCurrent(session);
+            return this.submitIntent(intent);
+        }
+        const publication = this.#publishIntent(intent);
+        this.#localCommit = publication;
+        try {
+            return await publication;
+        }
+        finally {
+            this.#localCommit = undefined;
+        }
+    }
+    async #publishIntent(intent) {
+        const session = this.session;
+        const runtime = this.runtime;
         const signal = intent.kind === "commit" ? intent.signal : undefined;
         signal?.throwIfAborted();
         return new Promise((resolve, reject) => {
@@ -983,16 +1299,20 @@ export class MarmotGroup extends EventEmitter {
             // Observe late preparation while releasing its caller/FIFO promptly.
             // Start publication in the same continuation that acquires the effects,
             // leaving no orphan staged commit between cancellation and runtime handoff.
-            void this.session.send(intent).then((effects) => {
+            void session.send(intent).then((effects) => {
                 cleanup();
+                if (!this.#isCurrent(session)) {
+                    reject(new Error("Group session replaced"));
+                    return;
+                }
                 if (signal?.aborted) {
                     for (const work of effects.publish)
                         if ("pending" in work)
-                            this.session.publishFailed(work.pending);
+                            session.publishFailed(work.pending);
                     reject(signal.reason);
                     return;
                 }
-                resolve(this.runtime.publishEffects(effects));
+                resolve(runtime.publishEffects(effects));
             }, (error) => {
                 cleanup();
                 reject(error);
@@ -1018,6 +1338,9 @@ export class MarmotGroup extends EventEmitter {
     }
     /** Gives one pre-existing state intent a preparation attempt, then resumes inbound. */
     async #settleAndDrive() {
+        if (this.#adopting)
+            return;
+        const session = this.session;
         const settledQueueLength = this.#outboundQueue.length;
         const fairIndex = selectFairQueuedStateIntent(this.#outboundQueue, settledQueueLength);
         if (fairIndex !== undefined &&
@@ -1032,18 +1355,32 @@ export class MarmotGroup extends EventEmitter {
                 item.reject(error);
             }
         }
-        const resumed = await this.session.driveConvergence();
+        if (!this.#isCurrent(session))
+            return;
+        const resumed = await session.driveConvergence();
+        if (!this.#isCurrent(session))
+            return;
         for (const result of resumed) {
+            if (!this.#isCurrent(session))
+                return;
             await this.#applyRemovalWithdrawal(result);
+            if (!this.#isCurrent(session))
+                return;
             if (result.kind === "removed")
                 await this.#realizeRemovalIfNeeded();
-            this.emit("ingestResult", result);
+            if (this.closedSignal.aborted || !this.#isCurrent(session))
+                return;
+            this.emit("ingestResult", redactExpiredResult(result));
         }
         await this.realizeDisbandIfNeeded();
+        if (!this.#isCurrent(session))
+            return;
         // CR-04: routed through the single resume seam rather than repeating its
         // predicate, so the profile gate (D-12) and the already-disbanded check
         // cannot be present on one resume path and missing on the other.
         await this.resumePendingDisband();
+        if (!this.#isCurrent(session))
+            return;
         // Drain even when retained input was resumed (#109): `#drainOutbound`
         // re-checks the release gate, so it is a no-op if that input reopened the
         // window (which arms a fresh settle check). Resumed input that is not
@@ -1057,6 +1394,9 @@ export class MarmotGroup extends EventEmitter {
      * request mid-session, so both resume paths share one predicate.
      */
     async resumePendingDisband() {
+        if (this.#adopting)
+            return;
+        const session = this.session;
         if (this.session.removalBlocked)
             return;
         if (this.session.destroyed)
@@ -1070,7 +1410,8 @@ export class MarmotGroup extends EventEmitter {
             return;
         if (this.status !== "disbanded" &&
             this.lifecycle === groupLifecycleStates.stable &&
-            (await this.session.disbandRequest())?.status === "pending")
+            (await session.disbandRequest())?.status === "pending" &&
+            this.#isCurrent(session))
             await this.disband();
     }
     /** Rejects and clears every queued outbound intent (teardown / removal). */
@@ -1110,25 +1451,24 @@ export class MarmotGroup extends EventEmitter {
         }
     }
     async #performRemovalRealization() {
+        if (this.#adopting)
+            return;
+        const session = this.session;
         if (this.session.terminalTombstone)
             return;
         if (this.state.groupActiveState.kind !== "removedFromGroup")
             return;
-        if (this.#removedMarkerStore) {
-            const alreadyRealized = await this.#removedMarkerStore.getItem(this.#removedMarkerKey);
-            if (alreadyRealized)
-                return;
-            await this.#removedMarkerStore.setItem(this.#removedMarkerKey, true);
-            await this.session.markRemovalNotificationDelivered();
-        }
-        else {
-            // No persisted marker configured: realization degrades to in-memory
-            // only — still idempotent within this process, but not restart-durable
-            // (documented on `MarmotGroupOptions.removedMarkerStore`).
-            if (this.#removalRealizedInMemory)
-                return;
-            this.#removalRealizedInMemory = true;
-        }
+        const alreadyRealized = (await session.records.get()).removed;
+        if (!this.#isCurrent(session))
+            return;
+        if (alreadyRealized === true)
+            return;
+        await session.records.update({ removed: true });
+        if (!this.#isCurrent(session))
+            return;
+        await session.markRemovalNotificationDelivered();
+        if (!this.#isCurrent(session))
+            return;
         this.#rejectQueuedOutbound("Removed from group; outbound cancelled.");
         this.#emitRemovedSafely();
     }
@@ -1164,102 +1504,130 @@ export class MarmotGroup extends EventEmitter {
      *   inbound-processing {@link Disposition}.
      */
     async *ingest(events, options) {
-        await this.runtime.hydratePublication();
-        // The fork-history tree can grow during ingest (new commits / forks) without
-        // the canonical state changing — track its size to emit `historyChanged`.
-        const historySizeBefore = this.session.historyTree.size;
-        for await (const result of this.session.ingest(events, options)) {
-            // The engine elected us to commit a peer's departure (B6): publish the
-            // staged self_remove-only commit (publish-before-apply). On publish
-            // failure the staged commit is rolled back and the self_remove stays
-            // pending, so a later ingest re-elects and retries — swallow the throw so
-            // it does not abort delivery of the rest of the batch.
-            if (result.kind === "autoCommit") {
-                let applied;
-                try {
-                    const [confirmed] = await this.runtime.publishEffects({
-                        publish: [
-                            {
-                                kind: "groupEvolution",
-                                envelope: result.event,
-                                pending: result.pending,
-                                actorPubkey: result.actorPubkey,
-                            },
-                        ],
-                    });
-                    if (!result.pending.commitMessage)
-                        throw new Error("Auto-commit pending state has no commit message");
-                    applied = {
-                        kind: "appliedNotifications",
-                        commitDigest: commitDigest(encode(mlsMessageEncoder, result.pending.commitMessage)),
-                        notifications: confirmed.notifications,
-                    };
+        this.#ingestions++;
+        try {
+            if (this.#adopting)
+                throw new Error("Group rejoin in progress");
+            const session = this.session;
+            const runtime = this.runtime;
+            await runtime.hydratePublication();
+            if (!this.#isCurrent(session))
+                return;
+            // The fork-history tree can grow during ingest (new commits / forks) without
+            // the canonical state changing — track its size to emit `historyChanged`.
+            const historySizeBefore = this.session.historyTree.size;
+            for await (const result of session.ingest(events, options)) {
+                if (!this.#isCurrent(session))
+                    return;
+                // The engine elected us to commit a peer's departure (B6): publish the
+                // staged self_remove-only commit (publish-before-apply). On publish
+                // failure the staged commit is rolled back and the self_remove stays
+                // pending, so a later ingest re-elects and retries — swallow the throw so
+                // it does not abort delivery of the rest of the batch.
+                if (result.kind === "autoCommit") {
+                    let applied;
+                    try {
+                        const [confirmed] = await runtime.publishEffects({
+                            publish: [
+                                {
+                                    kind: "groupEvolution",
+                                    envelope: result.event,
+                                    pending: result.pending,
+                                    actorPubkey: result.actorPubkey,
+                                },
+                            ],
+                        });
+                        if (!result.pending.commitMessage)
+                            throw new Error("Auto-commit pending state has no commit message");
+                        applied = {
+                            kind: "appliedNotifications",
+                            commitDigest: commitDigest(encode(mlsMessageEncoder, result.pending.commitMessage)),
+                            notifications: confirmed.notifications,
+                        };
+                    }
+                    catch {
+                        /* rolled back; retried on a later ingest */
+                    }
+                    if (!this.#isCurrent(session))
+                        return;
+                    this.emit("ingestResult", result);
+                    yield result;
+                    if (applied) {
+                        const reconciled = {
+                            ...applied,
+                            disposition: ingestResultDisposition(applied),
+                        };
+                        this.emit("ingestResult", reconciled);
+                        yield reconciled;
+                    }
+                    continue;
                 }
-                catch {
-                    /* rolled back; retried on a later ingest */
+                // An inbound commit removed us (involuntary Remove, or a peer committing
+                // our own self_remove). The session has already applied + persisted the
+                // `removedFromGroup` tombstone; surface it so the app can react. Per the
+                // chosen policy we keep the tombstone rather than auto-destroying — the
+                // app calls destroy() when it wants to purge. Realization (marker +
+                // reject-queued-outbound + `removed` emit) is the single idempotent
+                // `#realizeRemovalIfNeeded` (D-12), shared with the `fromClientState`
+                // load-time path so the two can never diverge.
+                if (result.kind === "removed") {
+                    this.log("removed from group by inbound commit");
+                    // CR-05: persist the tombstone BEFORE the marker is written. The
+                    // session only reaches its own trailing `save()` after this generator
+                    // is fully drained, so writing the marker first leaves a window —
+                    // a throwing `removed` listener, a consumer that `break`s out of the
+                    // `for await`, a process exit, or a rejected `save()` — in which the
+                    // marker says "already realized" while the persisted `ClientState` is
+                    // NOT the tombstone. On the next load `#realizeRemovalIfNeeded`
+                    // returns early (state is not the tombstone), and when the removing
+                    // commit is re-ingested it returns early again (marker set), so the
+                    // `removed` event is never emitted and queued outbound is never
+                    // rejected — the permanent silent suppression the marker exists to
+                    // prevent.
+                    //
+                    // Forced, because the removal may have arrived on a path that left
+                    // `#dirty` false. If it rejects, the marker is never written and the
+                    // removal simply realizes on the next load — the safe direction.
+                    await this.save(true);
+                    if (!this.#isCurrent(session))
+                        return;
+                    await this.#realizeRemovalIfNeeded();
                 }
-                this.emit("ingestResult", result);
-                yield result;
-                if (applied) {
-                    const reconciled = {
-                        ...applied,
-                        disposition: ingestResultDisposition(applied),
-                    };
-                    this.emit("ingestResult", reconciled);
-                    yield reconciled;
-                }
-                continue;
+                if (result.kind === "processed" && result.selectedTerminal)
+                    await this.realizeDisbandIfNeeded();
+                await this.#applyRemovalWithdrawal(result);
+                if (this.closedSignal.aborted || !this.#isCurrent(session))
+                    return;
+                this.emit("ingestResult", redactExpiredResult(result));
+                if (this.closedSignal.aborted || !this.#isCurrent(session))
+                    return;
+                yield redactExpiredResult(result);
             }
-            // An inbound commit removed us (involuntary Remove, or a peer committing
-            // our own self_remove). The session has already applied + persisted the
-            // `removedFromGroup` tombstone; surface it so the app can react. Per the
-            // chosen policy we keep the tombstone rather than auto-destroying — the
-            // app calls destroy() when it wants to purge. Realization (marker +
-            // reject-queued-outbound + `removed` emit) is the single idempotent
-            // `#realizeRemovalIfNeeded` (D-12), shared with the `fromClientState`
-            // load-time path so the two can never diverge.
-            if (result.kind === "removed") {
-                this.log("removed from group by inbound commit");
-                // CR-05: persist the tombstone BEFORE the marker is written. The
-                // session only reaches its own trailing `save()` after this generator
-                // is fully drained, so writing the marker first leaves a window —
-                // a throwing `removed` listener, a consumer that `break`s out of the
-                // `for await`, a process exit, or a rejected `save()` — in which the
-                // marker says "already realized" while the persisted `ClientState` is
-                // NOT the tombstone. On the next load `#realizeRemovalIfNeeded`
-                // returns early (state is not the tombstone), and when the removing
-                // commit is re-ingested it returns early again (marker set), so the
-                // `removed` event is never emitted and queued outbound is never
-                // rejected — the permanent silent suppression the marker exists to
-                // prevent.
-                //
-                // Forced, because the removal may have arrived on a path that left
-                // `#dirty` false. If it rejects, the marker is never written and the
-                // removal simply realizes on the next load — the safe direction.
-                await this.save(true);
-                await this.#realizeRemovalIfNeeded();
-            }
-            if (result.kind === "processed" && result.selectedTerminal)
-                await this.realizeDisbandIfNeeded();
-            await this.#applyRemovalWithdrawal(result);
-            this.emit("ingestResult", result);
-            yield result;
+            // WR-16: same trailing re-assert as `reconverge()`, so the live and
+            // load-time rewind paths run an identical sequence (per-result
+            // withdrawal handling, then a state-derived realization check). A rewind
+            // during ingest can land us ON a branch that removes us without producing
+            // a `removed` result, and the realization obligation is state-derived
+            // (D-12). Idempotent: a no-op unless canonical state is the tombstone and
+            // realization has not happened yet.
+            if (!this.#isCurrent(session))
+                return;
+            await this.#realizeRemovalIfNeeded();
+            if (!this.#isCurrent(session))
+                return;
+            // WR-01: the same state-derived re-assert for a selected disband that
+            // reached no `processed` result (the session persisted it from engine
+            // state). Idempotent: a no-op unless a tombstone awaits notification.
+            await this.realizeDisbandIfNeeded();
+            if (!this.#isCurrent(session))
+                return;
+            this.#refreshSnapshot();
+            if (this.session.historyTree.size !== historySizeBefore)
+                this.emit("historyChanged", this);
         }
-        // WR-16: same trailing re-assert as `reconverge()`, so the live and
-        // load-time rewind paths run an identical sequence (per-result
-        // withdrawal handling, then a state-derived realization check). A rewind
-        // during ingest can land us ON a branch that removes us without producing
-        // a `removed` result, and the realization obligation is state-derived
-        // (D-12). Idempotent: a no-op unless canonical state is the tombstone and
-        // realization has not happened yet.
-        await this.#realizeRemovalIfNeeded();
-        // WR-01: the same state-derived re-assert for a selected disband that
-        // reached no `processed` result (the session persisted it from engine
-        // state). Idempotent: a no-op unless a tombstone awaits notification.
-        await this.realizeDisbandIfNeeded();
-        this.#refreshSnapshot();
-        if (this.session.historyTree.size !== historySizeBefore)
-            this.emit("historyChanged", this);
+        finally {
+            this.#ingestions--;
+        }
     }
     /**
      * CONV-03 (D-12): a rewind superseded the commit that removed us — canonical
@@ -1312,7 +1680,8 @@ export class MarmotGroup extends EventEmitter {
      *
      * Pass the authenticated sourceParent from the processed message or
      * session.mediaSourceForRumor(). Omission selects the current state only.
-     * Cached plaintext never bypasses ciphertext and metadata validation.
+     * Decrypts and verifies; caches nothing. `client.media.download()` uses the
+     * media secrets kept for each stored message instead of retained states.
      */
     async decryptMedia(encrypted, attachment, sourceParent) {
         return this.mediaService.decryptMedia(encrypted, attachment, sourceParent);
@@ -1323,6 +1692,11 @@ export class MarmotGroup extends EventEmitter {
      * timer/promise does not outlive the cached instance.
      */
     dispose() {
+        this.#dispose();
+    }
+    #dispose(keepStore = false) {
+        if (!keepStore)
+            this.store.dispose();
         if (this.#watchController.signal.aborted)
             return;
         this.#watchController.abort();
@@ -1334,16 +1708,21 @@ export class MarmotGroup extends EventEmitter {
     }
     /** Destroys the group and purges the group history */
     async destroy() {
+        // Close admission immediately, but let an adapter acknowledge its in-flight
+        // replacement before choosing the session/database owner to destroy.
+        const adoption = this.#adoptionFinished;
+        if (adoption) {
+            this.#dispose(true);
+            await adoption;
+        }
         this.log("destroying group");
         this.image.close();
         this.session.beginDestroy();
         // Stop the settle timer and fail queued outbound before tearing down (B5).
-        this.dispose();
-        this.log("clearing group media");
-        if (this.media)
-            await this.media.clearMedia();
+        this.#dispose(true);
         this.log("removing group from store");
         await this.session.destroyLocalState();
+        this.store.dispose();
         this.emit("destroyed", this);
     }
 }

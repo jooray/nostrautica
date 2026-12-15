@@ -96,6 +96,8 @@ export interface MarmotGroupInfo {
         count: number;
     };
 }
+/** The registered name of a Marmot app component id, or `undefined` when unknown. */
+export declare function appComponentName(componentId: number): string | undefined;
 /**
  * Reads the Marmot group view from a ClientState or GroupInfo. Returns null when
  * the group carries no recognizable app components.
@@ -119,5 +121,11 @@ export declare function getMemberCount(clientState: ClientState): number;
 export type SerializedClientState = Uint8Array;
 /** Serializes a ClientState object to a bytes array */
 export declare function serializeClientState(state: ClientState): SerializedClientState;
-/** Deserializes stored ClientState bytes (ts-mls TLS decoding). */
+/**
+ * Deserializes stored ClientState bytes (ts-mls TLS decoding).
+ *
+ * Also reads states written by marmot-ts 0.8 and 0.9 (ts-mls 2.0.0-rc.14),
+ * which stored retained out-of-order message keys in an older layout (see
+ * `legacy-client-state.ts`).
+ */
 export declare function deserializeClientState(stored: SerializedClientState): ClientState;

@@ -3,10 +3,13 @@ import { createCommit, createCommitInternal } from "./createCommit.js";
 import { ciphersuites } from "./crypto/ciphersuite.js";
 import { getCiphersuiteImpl } from "./crypto/getCiphersuiteImpl.js";
 import { defaultCryptoProvider } from "./crypto/implementation/default/provider.js";
-import { UsageError } from "./mlsError.js";
+import { UsageError, ValidationError } from "./mlsError.js";
 import { pskTypes, resumptionPSKUsages } from "./presharedkey.js";
 import { defaultProposalTypes } from "./defaultProposalType.js";
 import { protocolVersions } from "./protocolVersion.js";
+import { credentialEquals } from "./credential.js";
+import { nodeTypes } from "./nodeType.js";
+import { chunk } from "./util/array.js";
 /** @public */
 export async function reinitGroup(params) {
     const { context, state, groupId, version, cipherSuite, extensions } = params;
@@ -29,11 +32,11 @@ export async function reinitGroup(params) {
 }
 /** @public */
 export async function reinitCreateNewGroup(params) {
-    const { context, state, keyPackage, privateKeyPackage, memberKeyPackages, groupId, cipherSuite, extensions, provider, ratchetTreeExtension, wireAsPublicMessage, } = params;
+    const { context, state, keyPackage, privateKeyPackage, memberKeyPackages, groupId, cipherSuite, extensions, provider, ratchetTreeExtension, wireAsPublicMessage, leafNodePatch, } = params;
     const authService = context.authService;
     const cs = await getCiphersuiteImpl(cipherSuite, provider ?? defaultCryptoProvider);
     const newGroup = await createGroup({
-        context: { cipherSuite: cs, authService: context.authService },
+        context: { ...context, cipherSuite: cs },
         groupId,
         keyPackage,
         privateKeyPackage,
@@ -57,6 +60,7 @@ export async function reinitCreateNewGroup(params) {
         extraProposals: [...addProposals, resumptionPsk],
         ratchetTreeExtension,
         wireAsPublicMessage,
+        leafNodePatch,
     });
 }
 function makeResumptionPsk(state, usage, cs) {
@@ -73,16 +77,16 @@ function makeResumptionPsk(state, usage, cs) {
 }
 /** @public */
 export async function branchGroup(params) {
-    const { context, state, keyPackage, privateKeyPackage, memberKeyPackages, newGroupId, ratchetTreeExtension, wireAsPublicMessage, } = params;
+    const { context, state, keyPackage, privateKeyPackage, memberKeyPackages, newGroupId, extensions, ratchetTreeExtension, wireAsPublicMessage, leafNodePatch, } = params;
     const cs = context.cipherSuite;
     const authService = context.authService;
     const resumptionPsk = makeResumptionPsk(state, resumptionPSKUsages.branch, cs);
     const newGroup = await createGroup({
-        context: { cipherSuite: cs, authService },
+        context: { ...context, cipherSuite: cs, authService },
         groupId: newGroupId,
         keyPackage,
         privateKeyPackage,
-        extensions: state.groupContext.extensions,
+        extensions: extensions ?? state.groupContext.extensions,
     });
     const addMemberProposals = memberKeyPackages.map((kp) => ({
         proposalType: defaultProposalTypes.add,
@@ -103,6 +107,7 @@ export async function branchGroup(params) {
         extraProposals: [...addMemberProposals, branchPskProposal],
         ratchetTreeExtension,
         wireAsPublicMessage,
+        leafNodePatch,
     });
 }
 /** @public */
@@ -116,7 +121,54 @@ export async function joinGroupFromBranch(params) {
         privateKeys: params.privateKeyPackage,
         ratchetTree: params.ratchetTree,
         resumingFromState: oldState,
+        expectedResumptionPskUsage: resumptionPSKUsages.branch,
     });
+    if (result.state.groupContext.version !== oldState.groupContext.version)
+        throw new ValidationError("Version mismatch");
+    if (result.state.groupContext.cipherSuite !== oldState.groupContext.cipherSuite)
+        throw new ValidationError("Ciphersuite mismatch");
+    const oldLeaves = oldState.ratchetTree.filter((node) => node?.nodeType === nodeTypes.leaf);
+    const newLeaves = result.state.ratchetTree.filter((node) => node?.nodeType === nodeTypes.leaf);
+    const knownMatches = [];
+    const unmatchedCredentials = [];
+    for (const node of newLeaves) {
+        const credential = { credential: node.leaf.credential, signaturePublicKey: node.leaf.signaturePublicKey };
+        const old = oldLeaves.find((old) => credentialEquals(node.leaf.credential, old.leaf.credential));
+        if (old === undefined)
+            unmatchedCredentials.push(credential);
+        else {
+            knownMatches.push({
+                ...credential,
+                oldCredential: { credential: old.leaf.credential, signaturePublicKey: old.leaf.signaturePublicKey },
+            });
+        }
+    }
+    const authService = context.authService;
+    if (knownMatches.length > 0) {
+        const authenticated = await authService.validateCredentialBatch(chunk(knownMatches, authService.batchSize));
+        if (authenticated.kind === "error")
+            unmatchedCredentials.push(...knownMatches);
+    }
+    // Find an original member whose identity the AS accepts as a predecessor for each remaining credential.
+    for (const credential of unmatchedCredentials) {
+        let matched = false;
+        for (const old of oldLeaves) {
+            const authenticated = await authService.validateCredentialBatch([
+                [
+                    {
+                        ...credential,
+                        oldCredential: { credential: old.leaf.credential, signaturePublicKey: old.leaf.signaturePublicKey },
+                    },
+                ],
+            ]);
+            if (authenticated.kind === "ok") {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched)
+            throw new ValidationError("Branch contains a member not present in the original group");
+    }
     return result.state;
 }
 /** @public */
@@ -134,6 +186,7 @@ export async function joinGroupFromReinit(params) {
         privateKeys: params.privateKeyPackage,
         ratchetTree: params.ratchetTree,
         resumingFromState: suspendedState,
+        expectedResumptionPskUsage: resumptionPSKUsages.reinit,
     });
     return result.state;
 }

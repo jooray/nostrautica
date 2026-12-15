@@ -2,7 +2,7 @@
 import { isEvent } from "applesauce-core/helpers/event";
 import { defaultProposalTypes } from "../../../vendor/ts-mls/index.js";
 import { validateKeyPackageAccountIdentityProof } from "../../../core/components/account-identity-proof.js";
-import { getKeyPackage, validateKeyPackageEventMetadata, } from "../../../core/key-package-event.js";
+import { getKeyPackage } from "../../../core/key-package-event.js";
 import { missingGroupRequirements } from "../../../core/key-package-eligibility.js";
 /** Builds a proposal to invite a user to the group from a key package event or raw key package */
 export function proposeInviteUser(keyPackageEvent) {
@@ -10,11 +10,6 @@ export function proposeInviteUser(keyPackageEvent) {
         const keyPackage = isEvent(keyPackageEvent)
             ? getKeyPackage(keyPackageEvent)
             : keyPackageEvent;
-        // An event's tags are what discovery and selection read, so they must
-        // describe the KeyPackage it carries (transports/nostr.md; MDK rejects
-        // the same mismatches). Throws KeyPackageEventMetadataError.
-        if (isEvent(keyPackageEvent))
-            await validateKeyPackageEventMetadata(keyPackageEvent, keyPackage, ciphersuite.hash);
         // The invitee KeyPackage is validated with its own ciphersuite, which must
         // equal the group's (refs/marmot/app-components/account-identity-proof-v2.md
         // "Validation"). Throws AccountIdentityProofError on any mismatch, or a

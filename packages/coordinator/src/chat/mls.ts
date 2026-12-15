@@ -35,7 +35,7 @@ import { bytesToHex } from "@nostrautica/protocol";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import type { Store } from "../store/db.js";
 import {
-  makeMarmotStores,
+  makeMarmotDatabase,
   purgeGroupState,
   expireStalePreparedWrappers,
   leafActivityStore,
@@ -443,21 +443,13 @@ export function createMarmotClientMls(deps: {
    */
   lookupEvent?: RelayEventLookup;
 }): { mls: MarmotClientMls; client: MarmotClient } {
-  const stores = makeMarmotStores(deps.store);
+  const database = makeMarmotDatabase(deps.store);
   const client = new MarmotClient({
     // Also signs the kind-450 account identity proof (0x8009) on every
     // KeyPackage and leaf this client creates.
     signer: makeCoordinatorSigner(deps.coordSk) as never,
     network: deps.network,
-    groupStateStore: stores.groupStateStore,
-    keyPackageStore: stores.keyPackageStore,
-    inviteStore: stores.inviteStore,
-    rewindStore: stores.rewindStore,
-    // Durable lifecycle + ingest evidence and removal marker, so a restart does
-    // not forget a terminal commit, a convergence effect, or a realized removal.
-    lifecycleStore: stores.lifecycleStore,
-    ingestStateStore: stores.ingestStateStore,
-    removedMarkerStore: stores.removedMarkerStore,
+    database,
     clientId: deps.clientId ?? coordinatorKeyPackageSlot(deps.store),
   });
   return {

@@ -8,6 +8,7 @@ export type LeafIndex = Brand<number, "LeafIndex">;
 /** @public */
 export declare function toLeafIndex(n: number): LeafIndex;
 export declare function isLeaf(nodeIndex: NodeIndex): boolean;
+/** @public */
 export declare function leafToNodeIndex(leafIndex: LeafIndex): NodeIndex;
 export declare function nodeToLeafIndex(nodeIndex: NodeIndex): LeafIndex;
 export declare function leafWidth(nodeWidth: number): number;

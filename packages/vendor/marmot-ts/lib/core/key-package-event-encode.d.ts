@@ -8,8 +8,6 @@ export type CreateKeyPackageEventOptions = {
      * throwing {@link MissingSlotIdentifierError} when none is available.
      */
     identifier: string;
-    /** @deprecated Relay destinations belong to the transport and are never emitted as tags. */
-    relays?: string[];
     client?: string;
     /**
      * Whether to include the NIP-70 protected tag (["-"]).

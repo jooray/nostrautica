@@ -2,7 +2,7 @@
 import { isRumor } from "applesauce-common/helpers/gift-wrap";
 import { getEventHash } from "applesauce-core/helpers/event";
 import { decode, encode, mlsMessageDecoder, mlsMessageEncoder, protocolVersions, wireformats, } from "../vendor/ts-mls/index.js";
-import { decodeContent, encodeContent } from "../utils/encoding.js";
+import { decodeBase64Content, encodeBase64Content } from "../utils/encoding.js";
 import { unixNow } from "../utils/nostr.js";
 import { getListTag, getSingletonTagValue } from "../utils/tag-cardinality.js";
 import { WELCOME_EVENT_KIND } from "./protocol.js";
@@ -29,7 +29,7 @@ export function createWelcomeRumor({ welcome, author, groupRelays, keyPackageEve
         welcome,
     };
     const serializedWelcome = encode(mlsMessageEncoder, mlsMessage);
-    const content = encodeContent(serializedWelcome, "base64");
+    const content = encodeBase64Content(serializedWelcome);
     // No `encoding` tag: the spec forbids it and content is always standard
     // base64 (transports/nostr.md "Transport byte encoding"). The `e` tag is
     // mandatory and validated above.
@@ -107,7 +107,7 @@ export function getWelcome(event) {
     if (relays.length === 0 || relays.some((r) => r.length === 0))
         throw new Error("Invalid welcome event: relays tag must contain at least one non-empty relay URL");
     // Content is always standard base64; the spec forbids an `encoding` tag.
-    const content = decodeContent(event.content, "base64");
+    const content = decodeBase64Content(event.content);
     const mlsMessage = decode(mlsMessageDecoder, content);
     if (!mlsMessage)
         throw new Error("Failed to decode welcome message");

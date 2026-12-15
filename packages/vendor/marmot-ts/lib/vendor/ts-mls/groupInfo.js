@@ -4,7 +4,7 @@ import { contramapBufferEncoders, encode } from "./codec/tlsEncoder.js";
 import { varLenDataDecoder, varLenTypeDecoder, varLenDataEncoder, varLenTypeEncoder } from "./codec/variableLength.js";
 import { deriveSecret } from "./crypto/kdf.js";
 import { signWithLabel, verifyWithLabel } from "./crypto/signature.js";
-import { extensionEncoder, groupInfoExtensionDecoder } from "./extension.js";
+import { extensionEncoder, findExtension, groupInfoExtensionDecoder } from "./extension.js";
 import { groupContextDecoder, groupContextEncoder, extractEpochSecret } from "./groupContext.js";
 import { ratchetTreeDecoder } from "./ratchetTree.js";
 import { defaultExtensionTypes } from "./defaultExtensionType.js";
@@ -22,9 +22,9 @@ export const groupInfoDecoder = mapDecoders([groupInfoTBSDecoder, varLenDataDeco
     signature,
 }));
 export function ratchetTreeFromExtension(info) {
-    const treeExtension = info.extensions.find((ex) => ex.extensionType === defaultExtensionTypes.ratchet_tree);
+    const treeExtension = findExtension(defaultExtensionTypes.ratchet_tree, info.extensions);
     if (treeExtension !== undefined) {
-        const tree = ratchetTreeDecoder(treeExtension.extensionData, 0);
+        const tree = ratchetTreeDecoder(treeExtension, 0);
         if (tree === undefined)
             throw new CodecError("Could not decode RatchetTree");
         return tree[0];

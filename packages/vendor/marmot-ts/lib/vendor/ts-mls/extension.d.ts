@@ -52,6 +52,8 @@ export declare function makeCustomExtension(extension: {
 }): CustomExtension;
 /** @public */
 export declare function isDefaultExtension(e: Extension): e is DefaultExtension;
+export declare function isRequiredCapabilitiesExtension(e: Extension): e is ExtensionRequiredCapabilities;
+export declare function isExternalSendersExtension(e: Extension): e is ExtensionExternalSenders;
 export declare const extensionEncoder: Encoder<Extension>;
 export declare const customExtensionDecoder: Decoder<CustomExtension>;
 export declare const leafNodeExtensionDecoder: Decoder<LeafNodeExtension>;
@@ -61,4 +63,10 @@ export declare function extensionsEqual(a: GroupContextExtension[], b: GroupCont
 export declare function extensionsSupportedByCapabilities(requiredExtensions: Extension[], capabilities: {
     extensions: number[];
 }): boolean;
+export declare function findExtension<T extends {
+    extensionType: number;
+    extensionData: unknown;
+}, E extends T["extensionType"]>(extensionType: E, extensions: readonly T[]): Extract<T, {
+    extensionType: E;
+}>["extensionData"] | undefined;
 export {};

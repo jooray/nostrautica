@@ -1,8 +1,6 @@
-/** @module @category Client - Group Manager */
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { matchFilter } from "applesauce-core/helpers/filter";
 import { logger } from "../utils/debug.js";
-import { normalizeRelayUrl } from "../utils/relay-url.js";
+import { BACKFILL_FUTURE_SKEW_SECONDS, } from "./storage/backfill-cursor.js";
 const log = logger.extend("GroupBackfill");
 /** Default overlap re-fetched behind the stored cursor (seconds). */
 export const DEFAULT_BACKFILL_SLACK_SECONDS = 10 * 60;
@@ -10,12 +8,6 @@ export const DEFAULT_BACKFILL_SLACK_SECONDS = 10 * 60;
 export const DEFAULT_BACKFILL_PAGE_SIZE = 500;
 /** Default maximum number of pages fetched per relay on one connect. */
 export const DEFAULT_BACKFILL_MAX_PAGES = 50;
-/**
- * Events dated further than this into the future never advance the cursor
- * (seconds). A single skewed or hostile `created_at` must not push the cursor
- * past events that have not been published yet.
- */
-export const BACKFILL_FUTURE_SKEW_SECONDS = 5 * 60;
 /**
  * Furthest an event held in memory can hold a cursor back (seconds): an
  * event dated more than this before the newest fetched event no longer holds
@@ -30,93 +22,82 @@ export const BACKFILL_MAX_HOLD_BACK_SECONDS = 7 * 24 * 60 * 60;
  * group's history does not read as truncated and stall the cursor.
  */
 export const BACKFILL_ASSUMED_MIN_RELAY_CAP = 100;
-const CURSOR_FORMAT_VERSION = 1;
 /**
- * Key segment for a relay: its normalised URL (so `wss://r` and `wss://r/`
- * share records), hashed so arbitrary URLs make well-formed keys.
+ * Uses the adapter's backfill when available, otherwise the paginated fallback.
+ * Each relay gets its own cursor range. Pagination resume records are used only
+ * by the fallback; adapter implementations own their retrieval strategy.
  */
-function relayKey(relay) {
-    let url = relay;
-    try {
-        url = normalizeRelayUrl(relay);
+export async function fetchGroupBackfill(network, relays, filter, options) {
+    if (!network.backfill)
+        return fetchPagedBackfill(network, relays, filter, options);
+    options.signal?.throwIfAborted();
+    const settled = await Promise.allSettled(relays.map(async (relay) => {
+        const since = options.since?.get(relay);
+        const range = { ...filter, ...(since !== undefined ? { since } : {}) };
+        let inventory;
+        const read = options.getSyncPairs;
+        const result = await network.backfill([relay], range, {
+            signal: options.signal,
+            ...(read && {
+                getSyncPairs: () => (inventory ??= read(range.since ?? 0, range.until ?? 0xffffffff)),
+            }),
+        });
+        const outcomes = result.relays.filter((entry) => entry.relay === relay);
+        const outcome = outcomes.length === 1 ? outcomes[0] : undefined;
+        const confirmed = outcome?.confirmedPair;
+        const durable = confirmed &&
+            (await inventory)?.find((p) => p.id === confirmed.id && p.created_at === confirmed.created_at);
+        const events = result.events.filter((event) => matchFilter(range, event));
+        const ids = new Set(events.map((event) => event.id));
+        // Missing provenance or out-of-range answers cannot justify a cursor.
+        const valid = outcome &&
+            events.length === result.events.length &&
+            outcome.eventIds.every((id) => ids.has(id));
+        return {
+            events,
+            outcome: {
+                relay,
+                status: valid ? outcome.status : "failed",
+                ...(durable && { confirmedPair: durable }),
+            },
+            ids: new Set(outcome?.eventIds ?? []),
+        };
+    }));
+    options.signal?.throwIfAborted();
+    const failures = settled.filter((result) => result.status === "rejected");
+    if (failures.length && failures.length === settled.length)
+        throw failures[0].reason;
+    const accepted = new Map();
+    const rejected = new Map();
+    const outcomes = [];
+    const relayEvents = new Map();
+    for (const [i, result] of settled.entries()) {
+        if (result.status === "rejected") {
+            outcomes.push({ relay: relays[i], status: "failed" });
+            continue;
+        }
+        const { events, outcome, ids } = result.value;
+        const trusted = new Map();
+        for (const event of events) {
+            if (!options.accept || options.accept(event)) {
+                accepted.set(event.id, event);
+                if (ids.has(event.id))
+                    trusted.set(event.id, event);
+            }
+            else
+                rejected.set(event.id, event);
+        }
+        outcomes.push(outcome);
+        relayEvents.set(outcome.relay, [...trusted.values()]);
     }
-    catch {
-        // Not a parseable URL: key it as given.
-    }
-    return bytesToHex(sha256(utf8ToBytes(url)));
-}
-/**
- * Key of a relay's backfill cursor for a group in the ingest-state store
- * (one record per group relay). It lives under the `${groupIdHex}/` prefix so
- * group-scoped ingest-state cleanup (disband) removes it with the rest of the
- * group's ingest state.
- */
-export function backfillCursorKey(groupIdHex, relay) {
-    return `${groupIdHex}/ingest/backfill-cursor/v1/${relayKey(relay)}`;
-}
-/** Encodes a cursor (unix seconds) as a version byte + big-endian uint32. */
-export function encodeBackfillCursor(createdAt) {
-    const bytes = new Uint8Array(5);
-    bytes[0] = CURSOR_FORMAT_VERSION;
-    new DataView(bytes.buffer).setUint32(1, createdAt);
-    return bytes;
-}
-/** Decodes a stored cursor; returns `undefined` for missing or malformed bytes. */
-export function decodeBackfillCursor(bytes) {
-    if (!bytes || bytes.length !== 5 || bytes[0] !== CURSOR_FORMAT_VERSION)
-        return undefined;
-    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1);
-}
-/**
- * Reads a relay's backfill cursor for a group. A malformed cursor, or one
- * dated implausibly far in the future, is ignored so the caller falls back to
- * a full (paged) backfill of that relay rather than skipping history.
- */
-export async function readBackfillCursor(store, groupIdHex, relay, nowSeconds) {
-    const cursor = decodeBackfillCursor(await store.getItem(backfillCursorKey(groupIdHex, relay)));
-    if (cursor === undefined)
-        return undefined;
-    if (cursor > nowSeconds + BACKFILL_FUTURE_SKEW_SECONDS) {
-        log("ignoring future-dated cursor %d for group %s", cursor, groupIdHex);
-        return undefined;
-    }
-    return cursor;
-}
-/**
- * Key of a relay's resumable paging progress for a group (bounded: one record
- * per group relay). Lives under the group's ingest-state prefix, like the
- * cursor.
- */
-export function backfillProgressKey(groupIdHex, relay) {
-    return `${groupIdHex}/ingest/backfill-progress/v1/${relayKey(relay)}`;
-}
-/** Encodes progress as a version byte + two big-endian uint32s. */
-export function encodeBackfillProgress(progress) {
-    const bytes = new Uint8Array(9);
-    bytes[0] = CURSOR_FORMAT_VERSION;
-    const view = new DataView(bytes.buffer);
-    view.setUint32(1, progress.from);
-    view.setUint32(5, progress.to);
-    return bytes;
-}
-/** Decodes stored progress; `undefined` for missing or malformed bytes. */
-export function decodeBackfillProgress(bytes) {
-    if (!bytes || bytes.length !== 9 || bytes[0] !== CURSOR_FORMAT_VERSION)
-        return undefined;
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const progress = { from: view.getUint32(1), to: view.getUint32(5) };
-    return progress.from <= progress.to ? progress : undefined;
-}
-/**
- * Reads a relay's stored paging progress for a group. Malformed progress, or
- * progress dated implausibly far in the future, is ignored (the relay is then
- * paged from its newest event as usual).
- */
-export async function readBackfillProgress(store, groupIdHex, relay, nowSeconds) {
-    const progress = decodeBackfillProgress(await store.getItem(backfillProgressKey(groupIdHex, relay)));
-    if (!progress || progress.to > nowSeconds + BACKFILL_FUTURE_SKEW_SECONDS)
-        return undefined;
-    return progress;
+    for (const id of accepted.keys())
+        rejected.delete(id);
+    return {
+        events: [...accepted.values(), ...rejected.values()],
+        complete: outcomes.every((outcome) => outcome.status === "complete"),
+        relays: outcomes,
+        relayEvents,
+    };
 }
 /**
  * Fetches `filter` from each relay in `limit`-sized pages, walking `until`

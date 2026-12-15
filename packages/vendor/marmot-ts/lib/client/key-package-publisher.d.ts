@@ -2,7 +2,18 @@ import { EventSigner } from "applesauce-core";
 import { NostrEvent } from "applesauce-core/helpers/event";
 import { Capabilities, CiphersuiteImpl, CiphersuiteName, CryptoProvider, KeyPackage, PrivateKeyPackage } from "../vendor/ts-mls/index.js";
 import { type SignatureKeyPair } from "../core/key-package.js";
-import { NostrNetworkInterface } from "./nostr-interface.js";
+import type { NostrNetworkInterface, PublishResponse } from "./nostr-interface.js";
+/**
+ * No requested relay acknowledged a KeyPackage publication or deletion.
+ * Responses retain rejection/uncertainty details; the signed event is provided
+ * for inspection. This error does not imply that no relay observed the event.
+ */
+export declare class KeyPackagePublishError extends Error {
+    readonly event: NostrEvent;
+    readonly relays: string[];
+    readonly responses: Record<string, PublishResponse>;
+    constructor(event: NostrEvent, relays: string[], responses: Record<string, PublishResponse>);
+}
 /** Options for constructing a {@link KeyPackagePublisher}. */
 export type KeyPackagePublisherOptions = {
     /** The signer used for the client's Nostr identity */
@@ -71,4 +82,6 @@ export declare class KeyPackagePublisher {
      * @throws {KeyPackagePublishError} if no requested relay accepts the event
      */
     delete(events: NostrEvent[], relays: string[]): Promise<NostrEvent>;
+    /** Replays an existing signed advertisement unchanged and requires a requested relay ACK. */
+    republish(event: NostrEvent, relays: string[]): Promise<void>;
 }

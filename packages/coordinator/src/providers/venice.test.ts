@@ -741,12 +741,12 @@ describe("a model that reasons unconditionally", () => {
 });
 
 /**
- * The deployed scorer must not notice any of the above. `deepseek-v4-flash-0731`
+ * The deployed scorer must not notice any of the above. `deepseek-v4-1-flash-1214`
  * accepts `disable_thinking` and reasons zero tokens, so every one of these paths
  * has to leave its request byte-identical — the capability is additive.
  */
 describe("the deployed model's request is unchanged", () => {
-  const DEPLOYED = "deepseek-v4-flash-0731";
+  const DEPLOYED = "deepseek-v4-1-flash-1214";
   const bodyOf = (call: unknown) => JSON.parse((call as RequestInit).body as string);
   const ok = JSON.stringify({
     choices: [{ finish_reason: "stop", message: { content: '{"a":1}' } }],

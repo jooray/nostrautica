@@ -3,18 +3,16 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { canonicalizeMimeType, decryptMediaFile, mediaSourceStateToken, deriveMediaEncryptionKey, encryptMediaFile, } from "../../core/media.js";
 /**
- * Source-bound v2 encryption and verified plaintext cache writes.
+ * Source-bound encrypted-media-v2 encryption and verified decryption.
  * Retained state is bounded by the existing session rollback policy.
  */
 export class GroupMediaService {
-    media;
     #assertOpen;
     #getState;
     #getCiphersuite;
     #getRetainedStates;
     #decryptingMedia = new Map();
     constructor(options) {
-        this.media = options.media;
         this.#assertOpen = options.assertOpen;
         this.#getState = options.getState;
         this.#getCiphersuite = options.getCiphersuite;
@@ -52,7 +50,8 @@ export class GroupMediaService {
      * Decrypt using the sourceParent supplied on the accepted application-message
      * result. Omission selects the current state only. Missing retained material
      * makes the attachment unavailable; it does not invalidate its message.
-     * Cache contents never bypass cryptographic or metadata validation.
+     * Decrypts and verifies; caches nothing. `client.media.download()` uses the
+     * media secrets kept for each stored message instead of retained states.
      */
     async decryptMedia(encrypted, attachment, sourceParent = mediaSourceStateToken(this.#getState())) {
         this.#assertOpen?.();
@@ -63,13 +62,11 @@ export class GroupMediaService {
         ].find((candidate) => mediaSourceStateToken(candidate) === sourceParent);
         if (!state)
             throw new Error("Media source material is no longer retained");
-        // Verify supplied ciphertext and authenticated metadata even on cache hits.
-        // Old hash-only cache entries are not evidence of a verified v2 reference.
-        const key = attachment.ciphertextSha256;
+        // Concurrent identical decrypts share one promise.
         const identity = JSON.stringify([
             sourceParent,
             attachment.version,
-            key,
+            attachment.ciphertextSha256,
             attachment.plaintextSha256,
             attachment.nonce,
             attachment.mediaType,
@@ -82,11 +79,6 @@ export class GroupMediaService {
         const decryptPromise = (async () => {
             const fileKey = await deriveMediaEncryptionKey(state, this.#getCiphersuite(), attachment);
             const plaintext = decryptMediaFile(encrypted, fileKey, attachment);
-            this.#assertOpen?.();
-            await this.media?.addMedia(key, {
-                data: plaintext,
-                attachment,
-            });
             this.#assertOpen?.();
             return { data: plaintext, attachment };
         })();

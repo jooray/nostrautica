@@ -1,7 +1,8 @@
 /** @module @category Core - Encrypted Media */
 export { ENCRYPTED_MEDIA_VERSION, BLOSSOM_LOCATOR_KIND, type MediaAttachment, type MediaLocator, type EncryptMediaFileResult, } from "./media/types.js";
 export { canonicalizeMimeType } from "./media/canonical.js";
-export { deriveMediaEncryptionKey, deriveMediaFileKey, encryptMediaFile, decryptMediaFile, decryptMediaFileWithKeys, } from "./media/crypto.js";
+export { safeMediaFilename } from "./media/filename.js";
+export { deriveMediaEncryptionKey, deriveMediaFileKey, exportMediaSecret, encryptMediaFile, decryptMediaFile, decryptMediaFileWithKeys, } from "./media/crypto.js";
 export { MediaAttachmentRejection, type MediaAttachmentRejectionKind, type MediaAttachmentOutcome, parseMediaAttachment, getMediaAttachmentOutcomes, encodeMediaImetaTag, parseMediaImetaTag, getMediaAttachments, } from "./media/imeta.js";
 export { SUPPORTED_LOCATOR_KINDS, selectFetchableLocators, buildFallbackFetchUrls, resolveMediaFetchUrls, type FetchableLocatorOptions, } from "./media/locator.js";
 /** Frozen historical v1 format. Never use these to send current-profile media. */

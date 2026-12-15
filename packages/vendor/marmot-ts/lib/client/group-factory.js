@@ -6,7 +6,8 @@ import { RetainedHistoryStore } from "../engine/retained-store.js";
 import { createCredential } from "../core/credential.js";
 import { createSimpleGroup } from "../core/group.js";
 import { generateKeyPackage } from "../core/key-package.js";
-import { MarmotGroup, } from "./group/marmot-group.js";
+import { groupTreeStore } from "./storage/database/group-batch.js";
+import { MarmotGroup } from "./group/marmot-group.js";
 import { createInviteIntent } from "./group/invite.js";
 import { NostrGroupPeeler } from "./group/nostr-peeler.js";
 import { defaultVerifyEvent } from "./verify.js";
@@ -18,27 +19,18 @@ import { isValidRelayUrl } from "../utils/relay-url.js";
  * persists; caching/eventing is the registry's job.
  */
 export class GroupFactory {
-    #store;
-    #ingestStateStore;
-    #lifecycleStore;
-    #rewindStore;
-    #removedMarkerStore;
+    #prepare;
     #signer;
     #network;
     #audit;
     #auditContext;
     #cryptoProvider;
-    #historyFactory;
-    #mediaFactory;
     #convergencePolicy;
     #ingestionPool;
     #verifyEvent;
+    #mediaStore;
     constructor(options) {
-        this.#store = options.store;
-        this.#ingestStateStore = options.ingestStateStore;
-        this.#lifecycleStore = options.lifecycleStore;
-        this.#rewindStore = options.rewindStore;
-        this.#removedMarkerStore = options.removedMarkerStore;
+        this.#prepare = options.prepare;
         this.#convergencePolicy = options.convergencePolicy;
         this.#ingestionPool = options.ingestionPool;
         this.#signer = options.signer;
@@ -46,10 +38,8 @@ export class GroupFactory {
         this.#audit = options.audit;
         this.#auditContext = options.auditContext;
         this.#cryptoProvider = options.cryptoProvider ?? defaultCryptoProvider;
-        this.#historyFactory =
-            options.historyFactory;
-        this.#mediaFactory = options.mediaFactory;
         this.#verifyEvent = options.verifyEvent ?? defaultVerifyEvent;
+        this.#mediaStore = options.mediaStore;
     }
     /** Resolves a ciphersuite implementation from a name (defaults to X25519/AES128). */
     async #getCiphersuiteImpl(name) {
@@ -83,6 +73,7 @@ export class GroupFactory {
         const keyPackage = await generateKeyPackage({
             credential,
             ciphersuiteImpl,
+            cryptoProvider: this.#cryptoProvider,
             signer: this.#signer,
         });
         const { clientState } = await createSimpleGroup(keyPackage, ciphersuiteImpl, name, {
@@ -93,30 +84,37 @@ export class GroupFactory {
         const founding = invitees && invitees.length > 0
             ? await this.#createFounding(pubkey, ciphersuiteImpl, clientState, invitees)
             : undefined;
-        const group = new MarmotGroup(founding?.state ?? clientState, {
+        const state = founding?.state ?? clientState;
+        const handle = await this.#prepare(state);
+        const { database, dropDatabase } = handle;
+        const group = new MarmotGroup(state, {
             ciphersuite: ciphersuiteImpl,
-            store: this.#store,
-            ingestStateStore: this.#ingestStateStore,
-            lifecycleStore: this.#lifecycleStore,
-            rewindStore: this.#rewindStore,
-            removedMarkerStore: this.#removedMarkerStore,
+            database,
+            dropDatabase,
+            mediaStore: this.#mediaStore,
             convergencePolicy: this.#convergencePolicy,
             ingestionPool: this.#ingestionPool,
             signer: this.#signer,
             network: this.#network,
             audit: this.#audit,
             auditContext: this.#auditContext,
-            history: this.#historyFactory,
-            media: this.#mediaFactory,
             retained: founding?.retained,
             historyTree: founding?.historyTree,
         });
         // GroupSession only binds a tree it created itself (its own fresh
         // GroupHistoryTree) — a supplied tree must be bound here before saving,
         // or save()'s history.flush() would throw.
-        if (founding && this.#rewindStore)
-            founding.historyTree.bindStore(this.#rewindStore);
-        await group.save(true);
+        if (founding)
+            founding.historyTree.bindStore(groupTreeStore(database));
+        try {
+            await group.save(true);
+        }
+        catch (error) {
+            group.dispose();
+            await handle.abort().catch(() => undefined);
+            throw error;
+        }
+        await handle.complete();
         // D-05/D-07/D-12: fan out directly, bypassing GroupRuntime entirely — no
         // GroupPublishWork, no GroupEffects, no GroupRuntime publish call. Never
         // throws on partial or total Welcome failure: the group exists at epoch

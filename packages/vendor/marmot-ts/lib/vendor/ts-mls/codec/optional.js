@@ -26,12 +26,11 @@ export function optionalEncoder(encodeT) {
 export function optionalDecoder(decodeT) {
     return (b, offset) => {
         const presenceOctet = uint8Decoder(b, offset)?.[0];
-        if (presenceOctet == 1) {
-            const result = decodeT(b, offset + 1);
-            return result === undefined ? undefined : [result[0], result[1] + 1];
-        }
-        else {
+        if (presenceOctet === 0)
             return [undefined, 1];
-        }
+        if (presenceOctet !== 1)
+            return undefined;
+        const result = decodeT(b, offset + 1);
+        return result === undefined ? undefined : [result[0], result[1] + 1];
     };
 }

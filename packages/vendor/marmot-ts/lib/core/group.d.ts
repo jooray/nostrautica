@@ -36,7 +36,15 @@ export type SimpleGroupOptions = {
     description?: string;
     adminPubkeys?: string[];
     relays?: string[];
+    /** Full encrypted-media policy. Excludes {@link SimpleGroupOptions.mediaEndpoints}. */
     encryptedMedia?: EncryptedMediaPolicyV2;
+    /**
+     * Blossom server base URLs (for example `https://blossom.example.com`) to
+     * enable encrypted media with. Shorthand for
+     * `encryptedMedia: encryptedMediaBlossomDefault(mediaEndpoints)`. Media is
+     * off when neither option is set.
+     */
+    mediaEndpoints?: string[];
 };
 /**
  * Creates a Marmot v2 group seeded with the default group components: a

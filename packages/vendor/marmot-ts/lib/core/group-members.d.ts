@@ -6,7 +6,7 @@ import { ClientState, Credential, LeafNode } from "../vendor/ts-mls/index.js";
  * WR-15: a leaf whose identity is not a valid 32-byte hex key is SKIPPED, not
  * thrown on. Filtering on `credentialType` alone is not enough — a basic
  * credential can still carry a malformed identity, and `getCredentialPubkey`
- * throws for one. `marmotAuthService.validateCredential` gates identities on
+ * throws for one. `marmotAuthService.validateCredentialBatch` gates identities on
  * the inbound path, but a state hydrated from a Welcome or a `ratchet_tree`
  * extension is not covered by that gate. Callers here (notably
  * `deriveStateNotifications`, run per link of an applied rewind AFTER state
@@ -15,8 +15,6 @@ import { ClientState, Credential, LeafNode } from "../vendor/ts-mls/index.js";
  * Marmot member in the first place.
  */
 export declare function getGroupMemberPubkeys(state: ClientState): string[];
-/** @deprecated Use {@link getGroupMemberPubkeys}. */
-export declare const getGroupMembers: typeof getGroupMemberPubkeys;
 /** Gets all leaf nodes for a given nostr pubkey in a group */
 export declare function getPubkeyLeafNodes(state: ClientState, pubkey: string): LeafNode[];
 /**

@@ -36,6 +36,13 @@ export declare class AccountIdentityProofError extends Error {
 export type AccountIdentityProofProfile = "current" | "legacy" | "mixed" | "neither";
 /** The container an `assertNoAccountIdentityProofComponent` location guard checks. */
 export type AccountIdentityProofLocation = "group-context" | "key-package" | "group-info";
+/**
+ * Whether a Marmot account identity proof can be produced and verified under
+ * `ciphersuite`, which every Marmot KeyPackage and leaf needs. False for
+ * ciphersuites whose signature algorithm has no known TLS SignatureScheme
+ * code point.
+ */
+export declare function supportsAccountIdentityProof(ciphersuite: number): boolean;
 /** Returns the MLS signature scheme code point for a ciphersuite id. */
 export declare function mlsSignatureSchemeForCiphersuite(ciphersuite: number): number;
 /**

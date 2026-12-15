@@ -18,6 +18,12 @@ export function makeCustomExtension(extension) {
 export function isDefaultExtension(e) {
     return isDefaultExtensionTypeValue(e.extensionType);
 }
+export function isRequiredCapabilitiesExtension(e) {
+    return e.extensionType === defaultExtensionTypes.required_capabilities;
+}
+export function isExternalSendersExtension(e) {
+    return e.extensionType === defaultExtensionTypes.external_senders;
+}
 export const extensionEncoder = contramapBufferEncoders([uint16Encoder, varLenDataEncoder], (e) => {
     if (isDefaultExtension(e)) {
         if (e.extensionType === defaultExtensionTypes.required_capabilities) {
@@ -105,4 +111,7 @@ export function extensionsSupportedByCapabilities(requiredExtensions, capabiliti
     return requiredExtensions
         .filter((ex) => !isDefaultExtensionTypeValue(ex.extensionType))
         .every((ex) => capabilities.extensions.includes(ex.extensionType));
+}
+export function findExtension(extensionType, extensions) {
+    return extensions.find((e) => e.extensionType === extensionType)?.extensionData;
 }

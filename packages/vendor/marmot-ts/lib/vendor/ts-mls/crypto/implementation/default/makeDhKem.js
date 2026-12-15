@@ -40,7 +40,7 @@ export async function makeDhKem(kemAlg) {
                 return new DhkemX448HkdfSha512();
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@hpke/dhkem-x448' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@hpke/dhkem-x448' is not installed. Please install it to use this feature.", { cause: err });
             }
         }
         case "DHKEM-P521-HKDF-SHA512":
@@ -53,7 +53,7 @@ export async function makeDhKem(kemAlg) {
                 return new MlKem512();
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@hpke/ml-kem' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@hpke/ml-kem' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "ML-KEM-768":
             try {
@@ -61,7 +61,7 @@ export async function makeDhKem(kemAlg) {
                 return new MlKem768();
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@hpke/ml-kem' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@hpke/ml-kem' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "ML-KEM-1024":
             try {
@@ -69,7 +69,7 @@ export async function makeDhKem(kemAlg) {
                 return new MlKem1024();
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@hpke/ml-kem' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@hpke/ml-kem' is not installed. Please install it to use this feature.", { cause: err });
             }
         case "X-Wing":
             try {
@@ -77,7 +77,7 @@ export async function makeDhKem(kemAlg) {
                 return new XWing();
             }
             catch (err) {
-                throw new DependencyError("Optional dependency '@hpke/hybridkem-x-wing' is not installed. Please install it to use this feature.");
+                throw new DependencyError("Optional dependency '@hpke/hybridkem-x-wing' is not installed. Please install it to use this feature.", { cause: err });
             }
     }
 }

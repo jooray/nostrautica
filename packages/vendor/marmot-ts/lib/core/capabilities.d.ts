@@ -1,5 +1,5 @@
 /** @module @category Core - Capabilities */
-import { Capabilities, type ExtensionRequiredCapabilities } from "../vendor/ts-mls/index.js";
+import { Capabilities, type ExtensionRequiredCapabilities, type Proposal, type RatchetTree } from "../vendor/ts-mls/index.js";
 /**
  * Ensures a {@link Capabilities} object advertises the MLS code points a Marmot
  * v2 group relies on, so a LeafNode bearing these capabilities passes MLS
@@ -51,3 +51,12 @@ export declare function ensureMarmotCapabilities(capabilities: Capabilities): Ca
  * ordering; `credentialTypes` is empty.
  */
 export declare function marmotRequiredCapabilitiesExtension(): ExtensionRequiredCapabilities;
+/**
+ * Leaf indices of members whose LeafNode does not advertise a non-default
+ * proposal's type, which ts-mls requires of every member that stays in the
+ * group before it will create or accept a Commit carrying the proposal. A
+ * `self_remove` sender leaves in that Commit, so `senderLeafIndex` is not
+ * checked for one. Default (RFC 9420) proposal types need no advertisement
+ * and always return an empty list.
+ */
+export declare function membersLackingProposalSupport(ratchetTree: RatchetTree, proposal: Proposal, senderLeafIndex?: number): number[];

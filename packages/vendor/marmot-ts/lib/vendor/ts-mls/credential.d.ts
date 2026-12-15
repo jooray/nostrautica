@@ -22,5 +22,8 @@ export interface CredentialCustom {
 }
 /** @public */
 export declare function isDefaultCredential(c: Credential): c is DefaultCredential;
+/** @public */
 export declare const credentialEncoder: Encoder<Credential>;
+/** @public */
 export declare const credentialDecoder: Decoder<Credential>;
+export declare function credentialEquals(a: Credential, b: Credential): boolean;

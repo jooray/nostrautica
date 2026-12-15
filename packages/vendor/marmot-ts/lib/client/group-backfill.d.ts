@@ -1,19 +1,14 @@
+/** @module @category Client - Group Manager */
 import type { NostrEvent } from "applesauce-core/helpers";
 import type { Filter } from "applesauce-core/helpers/filter";
-import type { GenericKeyValueStore } from "../utils/key-value.js";
-import type { NostrNetworkInterface } from "./nostr-interface.js";
+import type { NostrNetworkInterface, SyncPair } from "./nostr-interface.js";
+import { type BackfillProgress } from "./storage/backfill-cursor.js";
 /** Default overlap re-fetched behind the stored cursor (seconds). */
 export declare const DEFAULT_BACKFILL_SLACK_SECONDS: number;
 /** Default `limit` of each backfill page. */
 export declare const DEFAULT_BACKFILL_PAGE_SIZE = 500;
 /** Default maximum number of pages fetched per relay on one connect. */
 export declare const DEFAULT_BACKFILL_MAX_PAGES = 50;
-/**
- * Events dated further than this into the future never advance the cursor
- * (seconds). A single skewed or hostile `created_at` must not push the cursor
- * past events that have not been published yet.
- */
-export declare const BACKFILL_FUTURE_SKEW_SECONDS: number;
 /**
  * Furthest an event held in memory can hold a cursor back (seconds): an
  * event dated more than this before the newest fetched event no longer holds
@@ -28,51 +23,9 @@ export declare const BACKFILL_MAX_HOLD_BACK_SECONDS: number;
  * group's history does not read as truncated and stall the cursor.
  */
 export declare const BACKFILL_ASSUMED_MIN_RELAY_CAP = 100;
-/**
- * Key of a relay's backfill cursor for a group in the ingest-state store
- * (one record per group relay). It lives under the `${groupIdHex}/` prefix so
- * group-scoped ingest-state cleanup (disband) removes it with the rest of the
- * group's ingest state.
- */
-export declare function backfillCursorKey(groupIdHex: string, relay: string): string;
-/** Encodes a cursor (unix seconds) as a version byte + big-endian uint32. */
-export declare function encodeBackfillCursor(createdAt: number): Uint8Array;
-/** Decodes a stored cursor; returns `undefined` for missing or malformed bytes. */
-export declare function decodeBackfillCursor(bytes: Uint8Array | null | undefined): number | undefined;
-/**
- * Reads a relay's backfill cursor for a group. A malformed cursor, or one
- * dated implausibly far in the future, is ignored so the caller falls back to
- * a full (paged) backfill of that relay rather than skipping history.
- */
-export declare function readBackfillCursor(store: GenericKeyValueStore<Uint8Array>, groupIdHex: string, relay: string, nowSeconds: number): Promise<number | undefined>;
-/**
- * Key of a relay's resumable paging progress for a group (bounded: one record
- * per group relay). Lives under the group's ingest-state prefix, like the
- * cursor.
- */
-export declare function backfillProgressKey(groupIdHex: string, relay: string): string;
-/**
- * Resumable paging progress of one relay: every event the relay held dated in
- * `[from, to]` (inclusive, whole seconds) was fetched and durably ingested by an earlier,
- * page-capped backfill. Recorded only while that relay's backfill is
- * incomplete, and removed once a backfill of the relay completes.
- */
-export interface BackfillProgress {
-    from: number;
-    to: number;
-}
-/** Encodes progress as a version byte + two big-endian uint32s. */
-export declare function encodeBackfillProgress(progress: BackfillProgress): Uint8Array;
-/** Decodes stored progress; `undefined` for missing or malformed bytes. */
-export declare function decodeBackfillProgress(bytes: Uint8Array | null | undefined): BackfillProgress | undefined;
-/**
- * Reads a relay's stored paging progress for a group. Malformed progress, or
- * progress dated implausibly far in the future, is ignored (the relay is then
- * paged from its newest event as usual).
- */
-export declare function readBackfillProgress(store: GenericKeyValueStore<Uint8Array>, groupIdHex: string, relay: string, nowSeconds: number): Promise<BackfillProgress | undefined>;
 /** Options for {@link fetchPagedBackfill}. */
 export interface PagedBackfillOptions {
+    getSyncPairs?: (since: number, until: number) => Promise<SyncPair[]>;
     /**
      * Per-relay lower bound passed as `since`; a relay without one is paged
      * through its full history.
@@ -104,6 +57,7 @@ export interface PagedBackfillOptions {
 export type RelayBackfillOutcome = {
     relay: string;
     status: "complete";
+    confirmedPair?: SyncPair;
 }
 /** Hit `maxPages`; `until` is where the walk stopped (inclusive). */
  | {
@@ -127,6 +81,11 @@ export type RelayBackfillOutcome = {
  | {
     relay: string;
     status: "failed";
+}
+/** Adapter could not establish completeness for the requested range. */
+ | {
+    relay: string;
+    status: "incomplete" | "skipped";
 };
 /** Result of {@link fetchPagedBackfill}. */
 export interface PagedBackfillResult {
@@ -147,6 +106,12 @@ export interface PagedBackfillResult {
     /** The accepted events each relay returned (see `accept`). */
     relayEvents: ReadonlyMap<string, readonly NostrEvent[]>;
 }
+/**
+ * Uses the adapter's backfill when available, otherwise the paginated fallback.
+ * Each relay gets its own cursor range. Pagination resume records are used only
+ * by the fallback; adapter implementations own their retrieval strategy.
+ */
+export declare function fetchGroupBackfill(network: NostrNetworkInterface, relays: string[], filter: Filter, options: PagedBackfillOptions): Promise<PagedBackfillResult>;
 /**
  * Fetches `filter` from each relay in `limit`-sized pages, walking `until`
  * backwards from the newest event.
@@ -194,7 +159,7 @@ export declare function fetchPagedBackfill(network: NostrNetworkInterface, relay
  * Returns `undefined` when there is nothing to store.
  */
 export declare function nextBackfillCursor(options: {
-    ingested: NostrEvent[];
+    ingested: Pick<NostrEvent, "created_at">[];
     held: readonly NostrEvent[];
     retained?: readonly NostrEvent[];
     previous: number | undefined;

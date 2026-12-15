@@ -1,6 +1,6 @@
 /** @module @category Client - Proposals */
 import { appDataUpdateProposalType, } from "../../../vendor/ts-mls/index.js";
-import { adminPolicyEntry, appComponentsEntry, getAppComponents, GROUP_ENCRYPTED_MEDIA_V2_COMPONENT_ID, encryptedMediaEntry, groupAvatarUrlEntry, groupProfileEntry, messageRetentionEntry, nostrRoutingEntry, } from "../../../core/components/index.js";
+import { adminPolicyEntry, appComponentsEntry, getAppComponents, GROUP_ENCRYPTED_MEDIA_V2_COMPONENT_ID, encryptedMediaBlossomDefault, encryptedMediaEntry, getEncryptedMediaPolicy, groupAvatarUrlEntry, groupProfileEntry, messageRetentionEntry, nostrRoutingEntry, } from "../../../core/components/index.js";
 /** Wraps a component entry in a full-replacement `app_data_update` proposal. */
 function componentUpdate(entry) {
     return {
@@ -74,5 +74,28 @@ export function proposeSetEncryptedMediaPolicy(policy, required = true) {
                     },
                 },
         ];
+    };
+}
+/**
+ * Replace the group's default Blossom media endpoints (enabling encrypted
+ * media if it was off). Locator kinds the current policy already allows stay
+ * allowed, plus `blossom-v1`; endpoints of other kinds are dropped. Members
+ * fetch older attachments through their own locators and the new endpoints.
+ */
+export function proposeSetMediaEndpoints(baseUrls) {
+    // Validate before any group context is available.
+    const blossom = encryptedMediaBlossomDefault(baseUrls);
+    return async (context) => {
+        const current = getEncryptedMediaPolicy(context.state.groupContext.extensions);
+        const policy = {
+            ...blossom,
+            allowedLocatorKinds: [
+                ...new Set([
+                    ...blossom.allowedLocatorKinds,
+                    ...(current?.allowedLocatorKinds ?? []),
+                ]),
+            ],
+        };
+        return proposeSetEncryptedMediaPolicy(policy)(context);
     };
 }

@@ -1,3 +1,4 @@
+import { expirationIsDue } from "./message-expiration.js";
 /**
  * A bounded ledger of application payloads already delivered as `accepted`,
  * keyed by the branch state they decrypted on.
@@ -18,6 +19,7 @@
 export class DeliveredPayloadLedger {
     #closed = false;
     #invalidated = new Set();
+    #witnesses = new Map();
     #entries = new Map();
     /** Number of remembered payloads. */
     get size() {
@@ -33,6 +35,8 @@ export class DeliveredPayloadLedger {
     /** Retained transport envelopes used as witnesses by later fork passes. */
     envelopes() {
         const envelopes = [];
+        for (const entry of this.witnesses())
+            envelopes.push(entry.envelope);
         for (const branch of this.#entries.values())
             for (const entry of branch.values())
                 envelopes.push(entry.envelope);
@@ -66,6 +70,10 @@ export class DeliveredPayloadLedger {
     record(entry) {
         if (this.#closed)
             return;
+        if (expirationIsDue(entry.expiration)) {
+            this.rememberWitness(entry);
+            return;
+        }
         let branch = this.#entries.get(entry.stateTag);
         if (!branch) {
             branch = new Map();
@@ -74,10 +82,49 @@ export class DeliveredPayloadLedger {
         if (!branch.has(entry.message))
             branch.set(entry.message, entry);
     }
+    /** Release plaintext whose authenticated source deadline has passed. */
+    expire(now) {
+        const due = (entry) => entry.expiration !== undefined && entry.expiration <= now;
+        for (const [tag, branch] of this.#entries) {
+            for (const [message, entry] of branch)
+                if (due(entry)) {
+                    this.rememberWitness(entry);
+                    branch.delete(message);
+                }
+            if (!branch.size)
+                this.#entries.delete(tag);
+        }
+        for (const entry of this.#invalidated)
+            if (due(entry))
+                delete entry.payload;
+    }
+    rememberWitness({ stateTag, epoch, envelope, transportId, rumorId, expiration, }) {
+        if (this.#closed)
+            return;
+        let branch = this.#witnesses.get(stateTag);
+        if (!branch) {
+            branch = new Map();
+            this.#witnesses.set(stateTag, branch);
+        }
+        branch.set(transportId ?? envelope, {
+            stateTag,
+            epoch,
+            envelope,
+            transportId,
+            rumorId,
+            expiration,
+        });
+    }
+    witnesses() {
+        return [...this.#witnesses.values()].flatMap((branch) => [
+            ...branch.values(),
+        ]);
+    }
     /** Permanently discard plaintext on destruction, including late deliveries. */
     destroy() {
         this.#closed = true;
         this.#entries.clear();
+        this.#witnesses.clear();
         this.#invalidated.clear();
     }
     /**
@@ -88,12 +135,16 @@ export class DeliveredPayloadLedger {
      * are retained.
      */
     invalidatedByRewind(forkEpoch, canonicalTags) {
+        this.expire(BigInt(Math.floor(Date.now() / 1000)));
         const invalidated = [];
+        for (const { stateTag, epoch } of this.witnesses())
+            if (epoch > forkEpoch && !canonicalTags.has(stateTag))
+                this.#witnesses.delete(stateTag);
         for (const [stateTag, branch] of this.#entries) {
             for (const [message, entry] of branch) {
                 if (entry.epoch > forkEpoch && !canonicalTags.has(entry.stateTag)) {
                     invalidated.push(entry);
-                    this.#invalidated.add(entry);
+                    this.#invalidated.add({ ...entry });
                     branch.delete(message);
                 }
             }
@@ -108,6 +159,9 @@ export class DeliveredPayloadLedger {
      * payload still nameable by a fork candidate loses its retraction record.
      */
     pruneBelow(epoch) {
+        for (const entry of this.witnesses())
+            if (entry.epoch < epoch)
+                this.#witnesses.delete(entry.stateTag);
         for (const [stateTag, branch] of this.#entries) {
             for (const [message, entry] of branch)
                 if (entry.epoch < epoch)
@@ -119,6 +173,9 @@ export class DeliveredPayloadLedger {
     /** Only the published tree membership may release completed delivery evidence. */
     commitRetention(tags) {
         const keep = new Set(tags);
+        for (const tag of this.#witnesses.keys())
+            if (!keep.has(tag))
+                this.#witnesses.delete(tag);
         for (const tag of this.#entries.keys())
             if (!keep.has(tag))
                 this.#entries.delete(tag);

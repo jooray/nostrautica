@@ -4,7 +4,7 @@ import type { MarmotGroupView } from "../../core/client-state.js";
 import { type AuditContextOptions, type AuditSink } from "../../audit/index.js";
 import type { PendingState } from "../../engine/types.js";
 import type { StateNotification } from "../../engine/state-notifications.js";
-import { PendingPublicationStore } from "./pending-publication.js";
+import { PendingPublicationStore } from "../storage/pending-publication.js";
 import type { GroupEffects, GroupPublishResult, GroupPublishWork } from "../session/group-effects.js";
 import type { NostrNetworkInterface, PublishResponse } from "../nostr-interface.js";
 import { NostrWelcomeDelivery, type WelcomeRecipient } from "../transport/nostr/welcome-delivery.js";

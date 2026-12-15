@@ -9,6 +9,7 @@ import { LeafNodeKeyPackage } from "./leafNode.js";
 import { Capabilities } from "./capabilities.js";
 import { Lifetime } from "./lifetime.js";
 import { Credential } from "./credential.js";
+import { SignatureKeyPair } from "./signatureKeyPair.js";
 /** @public */
 export type KeyPackageTBS = {
     version: ProtocolVersionValue;
@@ -46,10 +47,7 @@ export interface GenerateKeyPackageWithKeyParams {
     capabilities?: Capabilities;
     lifetime?: Lifetime;
     extensions?: CustomExtension[];
-    signatureKeyPair: {
-        signKey: Uint8Array;
-        publicKey: Uint8Array;
-    };
+    signatureKeyPair: SignatureKeyPair;
     cipherSuite: CiphersuiteImpl;
     leafNodeExtensions?: LeafNodeExtension[];
 }

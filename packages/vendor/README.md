@@ -9,42 +9,34 @@ See `docs/MARMOT-GROUP-CHAT.md`, "Library: vendored marmot-ts and the 0x8009 fla
 
 ## Packages
 
-- **`marmot-ts/`** — `@internet-privacy/marmot-ts`, built from
-  [`jooray/marmot-ts`](https://github.com/jooray/marmot-ts) branch
-  **`nostrautica-vendor-master-b795617`**: upstream `marmot-protocol/marmot-ts` plus the
-  fixes we need that upstream does not have yet. The exact commit (and the bundled ts-mls
+- **`marmot-ts/`** — `@internet-privacy/marmot-ts`, built directly from clean upstream
+  [`marmot-protocol/marmot-ts`](https://github.com/marmot-protocol/marmot-ts) tag
+  **`v0.10.0`** (fork dropped). The exact commit (and the bundled ts-mls 2.0.0
   commit) is recorded in `marmot-ts/package.json` under `"vendoredFrom"` — that field, not
-  this README, is the pin. At the time of writing: `00e7ab7` = unreleased upstream
-  **master `8040bfa`** (v0.9.0 + 7 commits; owner decision to take it before a release) +
-  the same two fixes as the 0.9.0 pin (cherry-picked without conflicts, plus a commit
-  moving their CHANGELOG lines under "Unreleased"):
+  this README, is the pin. At the time of writing: `000879e` (`v0.10.0`, `ts-mls`
+  `186a0a7`).
 
-  - `#94` check a kind-30443's tags against its KeyPackage before inviting (MDK parity).
-    0.9.0 (and master `8040bfa`) still check only `mls_proposals`; the `i` KeyPackageRef,
-    `mls_extensions` and `app_components` tags are unchecked upstream.
-  - `connectAll()` retries a group whose connect failed (`reconnectDelayMs`). Since 0.8.0
-    the network adapter must REJECT a failed or timed-out backfill request, and then
-    `connectAll()` drops a group whose every relay rejected, so a device that started
-    offline never subscribed live. Upstream PR `#121`. Unchanged in master `8040bfa`.
+  Why we dropped the `jooray/marmot-ts` fork:
+  - Issue `#100` (64-hex `d` slot validation) was closed in `v0.10.0`.
+  - PR `#121` (`connectAll()` reconnect retry) is superseded by `v0.10.0`'s live-group
+    redesign (`#watchRoute` retries failed connects and ended subscriptions automatically).
+  - PR `#94` (extra kind-30443 tag cross-checks in `proposeInviteUser`) remains open
+    upstream; `v0.10.0` still validates the decoded KeyPackage's account identity proof
+    and group requirements (`validateKeyPackageAccountIdentityProof` +
+    `missingGroupRequirements`), and nothing in Nostrautica imports PR `#94`'s symbols.
 
-  What master `8040bfa` adds over v0.9.0, and how we meet it:
-
-  - `9e0def2` (upstream issue #126): a KeyPackage publish, rotation or purge now REJECTS
-    with `KeyPackagePublishError` unless a requested relay acks it, read as
-    `responses[requestedRelay].ok` (marmot asks for normalized URLs, `wss://host/`). A
-    rejected `create` keeps the private bundle with no publish record, and a rejected
-    rotate/purge keeps the old bundle. The app (`chat/client.ts` `ensurePublished`) logs
-    a rejection and carries on to the attestation (start must not fail on a relay
-    outage), republishes a stored package that has no publish record (marmot's own
-    `ensurePublished` would hand it back forever), and `rejoin` surfaces the rejection
-    as "rejoin failed". The app's network adapter keys each response by the relay string
-    asked for, not NDK's spelling. The coordinator publishes no KeyPackages of its own.
-    `ensurePublished` now picks only the explicit slot or `clientId`; both sides pass one.
-  - `8040bfa` (#124): received Welcomes survive signer and storage failures. `listen()`
-    tries each gift wrap once (an `attempted` flag), keeps one that failed for an
-    explicit `decryptGiftWraps()` (the app calls it in `joinPending`), and journals a
-    decrypted rumor before the unread write. Stored entries gain optional fields only.
-  - `bce5704`: watchers take `{ signal }`; we use none of them.
+  What `v0.10.0` changed and how we meet it:
+  - Typed `MarmotDatabase` replaces the v0.9 KV stores and `historyFactory`: the app uses
+    marmot-ts's `indexedDBDatabase` (with a one-time `migrateV09Database()` pass from the
+    legacy `nostrautica-marmot` KV store on first open), and the coordinator uses an
+    encrypted-at-rest `MarmotDatabase` over its existing NIP-44-protected `marmot_kv` table
+    (with a lazy one-time `migrateV09Database()` pass on first open, no SQLite schema bump).
+  - Live groups (`groups.connect(id)` / `groups.disconnect(id)`) replace connection handles.
+  - `group.store.getTimeline()` replaces `group.history.queryRumors()`; `getGroupMemberPubkeys`
+    replaces `getGroupMembers`.
+  - Bundled `ts-mls` upgraded to `2.0.0` (`186a0a7`). Our two WebCrypto probe patches
+    (`0001` / `0002` below) are still needed because `ts-mls 2.0.0` still assumes Ed25519
+    and X25519 WebCrypto support whenever `crypto.subtle` exists.
 
   State written by the 0.9.0 pin was loaded and operated on by this build (coordinator
   SQLite group state and a member's SQLite stores, the app's stores persisted with

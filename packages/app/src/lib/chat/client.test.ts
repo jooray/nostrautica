@@ -162,7 +162,9 @@ class FakeGroups {
   unsubscribed = 0;
   connect = vi.fn(async (groupId: Uint8Array) => {
     this.connected.push(groupId);
-    return { unsubscribe: () => void this.unsubscribed++ };
+  });
+  disconnect = vi.fn(() => {
+    this.unsubscribed++;
   });
   // The GroupsManager is an EventEmitter; the client listens for `ingestResult`.
   private emitter = new TinyEmitter();
@@ -271,7 +273,7 @@ vi.mock("@internet-privacy/marmot-ts/core", async (orig) => {
       (state?.members ?? []).includes(pubkey) ? [{}] : [],
     // The group's own roster of nostr pubkeys — the ground truth the member list
     // now uses instead of the roster's attested chat_keys.
-    getGroupMembers: (state: { members?: string[] }) => [...(state?.members ?? [])],
+    getGroupMemberPubkeys: (state: { members?: string[] }) => [...(state?.members ?? [])],
   };
 });
 vi.mock("./identity.js", () => ({
@@ -471,35 +473,28 @@ describe("MarmotChat.start() — late welcome (G-3)", () => {
     chat.dispose();
   });
 
-  // The vendored connectAll() retried a failed connect (upstream PR #121: a device
-  // that started offline otherwise never subscribed live). The per-room connect
-  // keeps that behaviour.
-  it("retries a room connect that failed, with backoff", async () => {
-    vi.useFakeTimers();
-    try {
-      const ME = "c".repeat(64);
-      shared.rosters.set((ctx as unknown as { coordinate: string }).coordinate, {
-        v: 2,
-        eck_current: 1,
-        nostr_group_id: "gid-retry",
-        attendees: [],
-      });
-      shared.groups = [
-        { idStr: "dd", id: new Uint8Array([0xdd]), state: { members: [COORD, ME], nostrGroupId: "gid-retry" }, on: () => {} },
-      ];
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const chat = await MarmotChat.create({ accountSigner, ctx });
-      lastClient.groups.connect.mockRejectedValueOnce(new Error("every relay rejected the backfill"));
-      await chat.start();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(lastClient.groups.connect).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(lastClient.groups.connect).toHaveBeenCalledTimes(2);
-      chat.dispose();
-      warn.mockRestore();
-    } finally {
-      vi.useRealTimers();
-    }
+  // In marmot-ts v0.10+, live-group reconnect/retry is built into
+  // GroupsManager.connect() itself; MarmotChat logs any rejection without crashing.
+  it("logs a room connect failure cleanly and disconnects on dispose", async () => {
+    const ME = "c".repeat(64);
+    shared.rosters.set((ctx as unknown as { coordinate: string }).coordinate, {
+      v: 2,
+      eck_current: 1,
+      nostr_group_id: "gid-retry",
+      attendees: [],
+    });
+    shared.groups = [
+      { idStr: "dd", id: new Uint8Array([0xdd]), state: { members: [COORD, ME], nostrGroupId: "gid-retry" }, on: () => {} },
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const chat = await MarmotChat.create({ accountSigner, ctx });
+    lastClient.groups.connect.mockRejectedValueOnce(new Error("every relay rejected the backfill"));
+    await chat.start();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(lastClient.groups.connect).toHaveBeenCalledTimes(1);
+    chat.dispose();
+    expect(lastClient.groups.disconnect).toHaveBeenCalledWith("dd");
+    warn.mockRestore();
   });
 
   // Audit S-5: start() awaited the full history replay before the room counted

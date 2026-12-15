@@ -1,6 +1,5 @@
 import type { CiphersuiteImpl, ClientState } from "../../vendor/ts-mls/index.js";
 import { type MediaAttachment } from "../../core/media.js";
-import type { BaseGroupMedia, StoredMedia } from "./marmot-group.js";
 export type EncryptMediaMetadata = {
     filename: string;
     /** MIME type; falls back to `blob.type` when omitted. */
@@ -10,8 +9,14 @@ export type EncryptMediaMetadata = {
     /** Optional thumbhash preview value. */
     thumbhash?: string;
 };
-export type GroupMediaServiceOptions<TMedia extends BaseGroupMedia | undefined = undefined> = {
-    media: TMedia;
+/** A decrypted encrypted-media-v2 attachment. */
+export type DecryptedMedia = {
+    /** Plaintext (decrypted) file bytes. */
+    data: Uint8Array;
+    /** The full encrypted-media-v2 attachment metadata associated with this blob. */
+    attachment: MediaAttachment;
+};
+export type GroupMediaServiceOptions = {
     getState: () => ClientState;
     getCiphersuite: () => CiphersuiteImpl;
     assertOpen?: () => void;
@@ -24,13 +29,12 @@ export type GroupMediaServiceOptions<TMedia extends BaseGroupMedia | undefined =
     getRetainedStates?: () => Iterable<ClientState>;
 };
 /**
- * Source-bound v2 encryption and verified plaintext cache writes.
+ * Source-bound encrypted-media-v2 encryption and verified decryption.
  * Retained state is bounded by the existing session rollback policy.
  */
-export declare class GroupMediaService<TMedia extends BaseGroupMedia | undefined = undefined> {
+export declare class GroupMediaService {
     #private;
-    readonly media: TMedia;
-    constructor(options: GroupMediaServiceOptions<TMedia>);
+    constructor(options: GroupMediaServiceOptions);
     /**
      * Encrypts a blob for sharing in a group message. The returned attachment has
      * its hashes, nonce, media type, and filename set but no locators — the
@@ -46,7 +50,8 @@ export declare class GroupMediaService<TMedia extends BaseGroupMedia | undefined
      * Decrypt using the sourceParent supplied on the accepted application-message
      * result. Omission selects the current state only. Missing retained material
      * makes the attachment unavailable; it does not invalidate its message.
-     * Cache contents never bypass cryptographic or metadata validation.
+     * Decrypts and verifies; caches nothing. `client.media.download()` uses the
+     * media secrets kept for each stored message instead of retained states.
      */
-    decryptMedia(encrypted: Uint8Array, attachment: MediaAttachment, sourceParent?: string): Promise<StoredMedia>;
+    decryptMedia(encrypted: Uint8Array, attachment: MediaAttachment, sourceParent?: string): Promise<DecryptedMedia>;
 }

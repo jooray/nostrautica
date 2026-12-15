@@ -12,9 +12,8 @@
  * coordinator admin bot (Phase 3), which cannot run here. The integration is
  * written to the verified marmot-ts API surface; the final live pass verifies it.
  */
-import { MarmotClient, Proposals } from "@internet-privacy/marmot-ts/client";
-import type { GroupRumorHistory } from "@internet-privacy/marmot-ts/client";
-import { getNostrGroupIdHex, getPubkeyLeafNodes, getGroupMembers } from "@internet-privacy/marmot-ts/core";
+import { MarmotClient, Proposals, type MarmotDatabase } from "@internet-privacy/marmot-ts/client";
+import { getNostrGroupIdHex, getPubkeyLeafNodes, getGroupMemberPubkeys } from "@internet-privacy/marmot-ts/core";
 import { KIND_DELETION, KIND_DM_RELAY_LIST, KIND_RELAY_LIST, type ChatAttestationIntent } from "@nostrautica/protocol";
 import type { AppSigner } from "$lib/signer/types.js";
 import type { EventContext } from "$lib/events/event-context.js";
@@ -32,7 +31,7 @@ import {
 } from "./identity.js";
 import {
   makeMarmotStores,
-  makeMarmotHistoryFactory,
+  openMarmotDatabase,
   marmotKvBackend,
   namespacedStore,
   purgeGroupLocalState,
@@ -93,11 +92,13 @@ export interface MarmotChatOptions {
  */
 export class MarmotChat {
   readonly identity: ChatIdentity;
-  private readonly client: MarmotClient<GroupRumorHistory, undefined>;
+  private readonly client: MarmotClient;
+  private readonly database: MarmotDatabase;
+  private readonly migrateFromV09: () => Promise<void>;
   private readonly ctx: EventContext;
   private readonly accountSigner: AppSigner;
-  /** Live 445 subscriptions of this event's bound room(s), by group idStr (audit S-3). */
-  private readonly connections = new Map<string, GroupConnection>();
+  /** Group idStrs we have asked marmot-ts to keep live (audit S-3). */
+  private readonly connectedGroups = new Set<string>();
   /** Bound group idStr → ids of its events not (yet) readable (audit R-9). */
   private readonly syncIssues = new Map<string, Set<string>>();
   private onIngestResult?: (groupId: Uint8Array, result: { kind: string; event?: { id?: string } }) => void;
@@ -136,25 +137,18 @@ export class MarmotChat {
     // Shared IndexedDB backend; namespacing is per chat identity.
     const backend = marmotKvBackend();
     const stores = makeMarmotStores(backend, identity.pubkey);
+    const { database, migrateFromV09 } = openMarmotDatabase(backend, identity.pubkey);
     this.eventGroups = stores.eventGroupStore;
     this.kvBackend = backend;
-    this.client = new MarmotClient<GroupRumorHistory, undefined>({
+    this.database = database;
+    this.migrateFromV09 = migrateFromV09;
+    this.client = new MarmotClient({
       // Structural EventSigner (identity.ts) — checked structurally by marmot.
       // It also signs the kind-450 account identity proof (0x8009) carried by
       // every KeyPackage and leaf this client creates.
       signer: identity.eventSigner as unknown as MarmotClientCtorSigner,
       network: createMarmotNetwork() as unknown as MarmotClientCtorNetwork,
-      groupStateStore: stores.groupStateStore,
-      keyPackageStore: stores.keyPackageStore,
-      inviteStore: stores.inviteStore,
-      rewindStore: stores.rewindStore,
-      lifecycleStore: stores.lifecycleStore,
-      ingestStateStore: stores.ingestStateStore,
-      removedMarkerStore: stores.removedMarkerStore,
-      // Durable decrypted-message history so past + while-offline messages survive
-      // a navigation/reload (§5). marmot auto-saves every ingested/sent application
-      // message here; we replay it on bind (see replayHistory).
-      historyFactory: makeMarmotHistoryFactory(backend, identity.pubkey),
+      database,
       clientId: identity.clientId,
     });
   }
@@ -162,6 +156,10 @@ export class MarmotChat {
   static async create(options: MarmotChatOptions): Promise<MarmotChat> {
     const identity = await resolveChatIdentity(options.accountSigner);
     const chat = new MarmotChat(identity, options.ctx, options.accountSigner);
+    // Migrate any pre-v0.10 IndexedDB state before anything opens a group.
+    await chat.migrateFromV09().catch((err) =>
+      console.warn("marmot: migrating v0.9 chat state failed", err),
+    );
     // Before anything loads a group or looks at a key package.
     await chat.retireLegacyState().catch((err) =>
       console.warn("marmot: retiring pre-0x8009 chat state failed", err),
@@ -222,7 +220,7 @@ export class MarmotChat {
         `marmot: discarding pre-0x8009 chat group ${id.slice(0, 12)}… — this device re-joins the event's new room`,
       );
       await this.client.groups.destroy(id).catch(() => undefined);
-      await purgeGroupLocalState(this.kvBackend, this.identity.pubkey, id);
+      await purgeGroupLocalState(this.kvBackend, this.identity.pubkey, id, this.database);
     }
     for (const coordinate of await this.eventGroups.keys().catch(() => [] as string[])) {
       const bound = await this.eventGroups.getItem(coordinate).catch(() => null);
@@ -826,8 +824,8 @@ export class MarmotChat {
    * behaviour — rather than deleting something we do not understand.
    */
   private async joinAdoptingOverRemovedState(
-    invite: Parameters<MarmotClient<GroupRumorHistory, undefined>["joinGroupFromWelcome"]>[0]["welcomeRumor"],
-  ): Promise<Awaited<ReturnType<MarmotClient<GroupRumorHistory, undefined>["joinGroupFromWelcome"]>>> {
+    invite: Parameters<MarmotClient["joinGroupFromWelcome"]>[0]["welcomeRumor"],
+  ): Promise<Awaited<ReturnType<MarmotClient["joinGroupFromWelcome"]>>> {
     try {
       return await this.client.joinGroupFromWelcome({ welcomeRumor: invite });
     } catch (err) {
@@ -973,7 +971,7 @@ export class MarmotChat {
     const group = groups[0];
     if (!group) return undefined;
     try {
-      return getGroupMembers(group.state);
+      return getGroupMemberPubkeys(group.state);
     } catch (err) {
       // A state shape the helper can't walk is "unknown", not "empty" — returning
       // [] here would render an empty room for everyone.
@@ -1253,46 +1251,25 @@ export class MarmotChat {
 
   /**
    * Subscribe one bound group's 445 traffic, and keep it subscribed (audit S-3).
-   *
-   * Carries over the reconnect behaviour of the vendored `connectAll()` (upstream
-   * PR #121): a connect that fails — every relay rejected the backfill, i.e. a
-   * device that started offline — is retried with doubling backoff for as long as
-   * this client is alive, instead of leaving the room with no live subscription.
+   * marmot-ts v0.10's live-group pipeline automatically retries failed connects
+   * and ended subscriptions until `disconnect(groupId)` is called.
    */
-  private connectGroup(group: MarmotGroupLike, attempt = 0): void {
+  private connectGroup(group: MarmotGroupLike): void {
     const id = group.idStr;
-    if (this.disposed || this.connections.has(id)) return;
-    const record: GroupConnection = {};
-    this.connections.set(id, record);
+    if (this.disposed || this.connectedGroups.has(id)) return;
+    this.connectedGroups.add(id);
     void this.client.groups
       .connect(group.id)
-      .then((sub) => {
-        if (this.connections.get(id) !== record) sub.unsubscribe();
-        else record.sub = sub;
-      })
       .catch((err) => {
-        if (this.connections.get(id) !== record) return;
-        this.connections.delete(id);
-        if (this.disposed) return;
-        const delay = RECONNECT_DELAY_MS * Math.min(2 ** attempt, MAX_RECONNECT_BACKOFF);
-        console.warn(`marmot: connecting chat group ${id.slice(0, 12)}… failed, retrying in ${delay} ms`, err);
-        const placeholder: GroupConnection = {};
-        placeholder.retry = setTimeout(() => {
-          if (this.connections.get(id) !== placeholder) return;
-          this.connections.delete(id);
-          this.connectGroup(group, attempt + 1);
-        }, delay);
-        this.connections.set(id, placeholder);
+        if (!this.connectedGroups.has(id) || this.disposed) return;
+        console.warn(`marmot: connecting chat group ${id.slice(0, 12)}… failed`, err);
       });
   }
 
   /** Drop one group's live subscription (its state is about to be replaced). */
   private disconnectGroup(id: string): void {
-    const record = this.connections.get(id);
-    if (!record) return;
-    this.connections.delete(id);
-    clearTimeout(record.retry);
-    record.sub?.unsubscribe();
+    if (!this.connectedGroups.delete(id)) return;
+    this.client.groups.disconnect?.(id);
   }
 
   /**
@@ -1332,12 +1309,13 @@ export class MarmotChat {
    * anyway). Best-effort: a missing/empty history just yields nothing.
    */
   private async replayHistory(group: {
+    store?: { getTimeline(filters: unknown): Promise<unknown[]> };
     history?: { queryRumors(filters: unknown): Promise<unknown[]> };
   }): Promise<void> {
     try {
-      const rumors = await group.history?.queryRumors({
-        kinds: CHAT_KINDS,
-      });
+      const rumors = group.store
+        ? await group.store.getTimeline({ kinds: CHAT_KINDS })
+        : await group.history?.queryRumors({ kinds: CHAT_KINDS });
       for (const rumor of rumors ?? []) {
         try {
           this.onMessage?.(rumorToChatMessage(rumor as Parameters<typeof rumorToChatMessage>[0]));
@@ -1552,9 +1530,10 @@ export class MarmotChat {
     this.onInviteDecrypted = undefined;
     if (this.onIngestResult) this.client.groups.off("ingestResult", this.onIngestResult);
     this.onIngestResult = undefined;
-    for (const id of [...this.connections.keys()]) this.disconnectGroup(id);
+    for (const id of [...this.connectedGroups]) this.disconnectGroup(id);
     this.inviteSub?.unsubscribe();
     this.inviteSub = undefined;
+    this.client.dispose?.();
   }
 }
 
@@ -1580,21 +1559,12 @@ export async function resolveRemoveUserProposals(
 type MarmotClientCtorSigner = ConstructorParameters<typeof MarmotClient>[0]["signer"];
 type MarmotClientCtorNetwork = ConstructorParameters<typeof MarmotClient>[0]["network"];
 
-/** One bound group's live subscription, or the pending retry of a failed connect. */
-interface GroupConnection {
-  sub?: { unsubscribe(): void };
-  retry?: ReturnType<typeof setTimeout>;
-}
-
-/** First retry delay of a failed group connect, doubling up to the cap (as connectAll). */
-const RECONNECT_DELAY_MS = 2000;
-const MAX_RECONNECT_BACKOFF = 32;
-
 /** The slice of a marmot `MarmotGroup` this wrapper uses (structural — tests fake it). */
 interface MarmotGroupLike {
   id: Uint8Array;
   idStr: string;
   state: Parameters<typeof getNostrGroupIdHex>[0];
+  store?: { getTimeline(filters: unknown): Promise<unknown[]> };
   history?: { queryRumors(filters: unknown): Promise<unknown[]> };
   /** Absent on test fakes; a real group always reports it. */
   profileSupport?: { kind: string };

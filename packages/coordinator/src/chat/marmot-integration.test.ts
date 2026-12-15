@@ -22,7 +22,7 @@ import type {
   Subscribable,
 } from "@internet-privacy/marmot-ts/client";
 import { Store } from "../store/db.js";
-import { makeMarmotStores, expireStalePreparedWrappers, PREPARED_WRAPPER_TTL_MS } from "./stores.js";
+import { makeMarmotDatabase, expireStalePreparedWrappers, PREPARED_WRAPPER_TTL_MS } from "./stores.js";
 import { makeCoordinatorSigner } from "./signer.js";
 import { createMarmotClientMls, NEW_ROOM_MEDIA_ENDPOINTS } from "./mls.js";
 
@@ -85,14 +85,10 @@ class FakeNetwork implements NostrNetworkInterface {
 /** A plain member MarmotClient over in-memory-encrypted stores. */
 function makeMemberClient(sk: Uint8Array, network: NostrNetworkInterface): MarmotClient {
   const store = new Store(":memory:", sk);
-  const stores = makeMarmotStores(store);
   return new MarmotClient({
     signer: makeCoordinatorSigner(sk) as never,
     network,
-    groupStateStore: stores.groupStateStore,
-    keyPackageStore: stores.keyPackageStore,
-    inviteStore: stores.inviteStore,
-    rewindStore: stores.rewindStore,
+    database: makeMarmotDatabase(store),
     clientId: "d".repeat(64),
   });
 }
@@ -117,7 +113,7 @@ describe("marmot-ts real round-trip (coordinator admin bot)", () => {
       expect(ids.mlsGroupIdHex).toMatch(/^[0-9a-f]+$/);
       expect(ids.nostrGroupIdHex).toMatch(/^[0-9a-f]+$/);
       // The group state is now encrypted at rest in the coordinator's SQLite.
-      expect(coordStore.marmotKvKeys("group-state").length).toBeGreaterThan(0);
+      expect(coordStore.marmotKvKeys(`v10:g:${ids.mlsGroupIdHex}:group`).length).toBeGreaterThan(0);
 
       // Fetch the member's published key package and add it.
       const [kpEvent] = await network.request(RELAYS, { kinds: [30443], authors: [memberPub] });
@@ -252,7 +248,7 @@ describe("marmot-ts real round-trip (coordinator admin bot)", () => {
       // Teardown: remove W, then the coordinator forgets the group entirely.
       await mls.removePubkeys(ids.mlsGroupIdHex, [wPub]);
       await mls.destroyGroup(ids.mlsGroupIdHex);
-      expect(coordStore.marmotKvKeys("group-state")).toEqual([]);
+      expect(coordStore.marmotKvKeys(`v10:g:${ids.mlsGroupIdHex}:group`)).toEqual([]);
     },
     30_000,
   );
@@ -368,8 +364,7 @@ describe("marmot-ts real round-trip (coordinator admin bot)", () => {
         members.push(memberPub);
       }
 
-      const stateKey = coordStore.marmotKvKeys("group-state")[0]!;
-      const stored = coordStore.marmotKvGet("group-state", stateKey)!;
+      const stored = coordStore.marmotKvGet(`v10:g:${ids.mlsGroupIdHex}:group`, "group")!;
       // Genuinely past the old ceiling — otherwise this test proves nothing.
       expect(Buffer.byteLength(stored, "utf8")).toBeGreaterThan(65535);
 
@@ -401,9 +396,20 @@ describe("marmot-ts real round-trip (coordinator admin bot)", () => {
         ),
       );
       await mls.ingest(ids.mlsGroupIdHex, junk as never);
+      // marmot-ts v0.10 no longer persists `prepared` wrapper rows at all for
+      // undecryptable 445 traffic (audit R-44 fixed upstream).
+      expect(coordStore.marmotKvKeys(`v10:g:${ids.mlsGroupIdHex}:wrappers`)).toEqual([]);
+      // Legacy v0.9 prepared rows are still aged out by expireStalePreparedWrappers.
       const prefix = `${ids.mlsGroupIdHex}/ingest/wrapper/v1/`;
+      for (let i = 0; i < 5; i++) {
+        coordStore.marmotKvSet(
+          "ingest-state",
+          `${prefix}${i}`,
+          JSON.stringify({ $marmot: "u8", b64: Buffer.from(JSON.stringify({ state: "prepared" })).toString("base64") }),
+        );
+      }
       const rows = () => coordStore.marmotKvKeysWithPrefix("ingest-state", prefix);
-      expect(rows()).toHaveLength(5); // all `prepared`, none ever settles
+      expect(rows()).toHaveLength(5);
 
       // The cap keeps the newest rows; the TTL removes the rest.
       expect(expireStalePreparedWrappers(coordStore, ids.mlsGroupIdHex, Date.now(), PREPARED_WRAPPER_TTL_MS, 2)).toBe(3);

@@ -252,5 +252,3 @@ export function verifyApplicationRumorAuthorship(data, senderPubkeyHex) {
     }
     return rumor;
 }
-/** @deprecated Kept for internal compatibility. Prefer `deserializeApplicationData`. */
-export const deserializeApplicationRumor = deserializeApplicationData;

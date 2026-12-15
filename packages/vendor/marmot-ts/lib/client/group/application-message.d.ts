@@ -7,7 +7,10 @@ export type CreateChatRumorOptions = {
     pubkey: string;
     /** The text content of the chat message. */
     content: string;
-    /** Optional Nostr tags to include on the rumor. */
+    /**
+     * Optional Nostr tags to include on the rumor. They come first, in this
+     * order; the `p` tags for mentions in the content are appended.
+     */
     tags?: string[][];
     /** Override the rumor `created_at`; defaults to the current unix time. */
     created_at?: number;
@@ -19,6 +22,12 @@ export type CreateChatRumorOptions = {
  * Marmot protocol. Pair it with {@link createApplicationMessageIntent} and
  * drive the result through {@link GroupSession.send} /
  * {@link GroupsManager.send}.
+ *
+ * Profile links in the content are tagged as mentions, the way NIP-27 readers
+ * expect: each `nostr:npub…` or `nostr:nprofile…` link adds one `p` tag for
+ * that pubkey, once per pubkey, after the tags passed in
+ * {@link CreateChatRumorOptions.tags}. A `nprofile` link keeps its first relay
+ * as the tag's relay hint. The content is sent as written.
  */
 export declare function createChatRumor(options: CreateChatRumorOptions): Rumor;
 /**

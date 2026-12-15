@@ -1,7 +1,7 @@
 import type { NostrEvent } from "applesauce-core/helpers/event";
 import { type CiphersuiteImpl, type ClientState, type Proposal } from "../../vendor/ts-mls/index.js";
 import type { GroupProfileSupport } from "../../core/components/account-identity-proof.js";
-import { type MarmotGroupView, type SerializedClientState } from "../../core/client-state.js";
+import { type MarmotGroupView } from "../../core/client-state.js";
 import type { ConvergencePolicy } from "../../core/convergence.js";
 import type { Disposition } from "../../core/inbound.js";
 import type { AuditContextOptions, AuditSink } from "../../audit/index.js";
@@ -13,7 +13,8 @@ import type { DisbandRequest } from "../../engine/disband-request.js";
 import { type DisbandTombstone } from "../../engine/disband-tombstone.js";
 import type { IngestResult as EngineIngestResult, PendingState, ProposalContext, DisbandCandidateEvidence } from "../../engine/types.js";
 import type { StateNotification } from "../../engine/state-notifications.js";
-import type { GenericKeyValueStore } from "../../utils/key-value.js";
+import { type GroupRecordStore } from "../storage/database/group-batch.js";
+import type { MarmotGroupDatabase } from "../storage/database/types.js";
 import type { GroupEffects, GroupSessionSendIntent } from "./group-effects.js";
 /**
  * Public session results are the engine result union with the transport field
@@ -47,32 +48,22 @@ export interface RemovalEvidence extends RemovalAttribution {
     notificationState: "pending" | "delivered";
     recoveryPending?: RemovalRecovery;
 }
-export declare function removalEvidenceKey(groupId: string): string;
 export type DispositionedIngestResult = IngestResult & {
     disposition: Disposition;
 };
-export interface GroupSessionHistory {
-    saveMessage(message: Uint8Array): Promise<void>;
-    purgeMessages(): Promise<void>;
-    /** Idempotent durable retraction by canonical inner rumor ID. */
-    removeMessage(rumorId: string): Promise<void>;
-}
-export type GroupSessionOptions<THistory extends GroupSessionHistory | undefined = undefined> = {
+export type GroupSessionOptions = {
     state: ClientState;
     ciphersuite: CiphersuiteImpl;
-    store: GenericKeyValueStore<SerializedClientState>;
-    ingestStateStore?: GenericKeyValueStore<Uint8Array>;
-    /** Durable lifecycle request/terminal store (defaults to ingestStateStore). */
-    lifecycleStore?: GenericKeyValueStore<Uint8Array>;
     /**
-     * Dedicated store for the full-fork history tree (per-node keys under a hex
-     * group-id prefix). When set, the tree is flushed on {@link GroupSession.save}
-     * and survives a restart. Optional — when omitted, history is in-memory only
-     * and rebuilt from the current tip after each restart.
+     * This group's database: canonical state, history tree, ingest ledgers,
+     * lifecycle records and messages.
      */
-    rewindStore?: GenericKeyValueStore<Uint8Array>;
-    /** Group-scoped removal marker backend, potentially shared with state storage. */
-    removedMarkerStore?: GenericKeyValueStore<boolean>;
+    database: MarmotGroupDatabase;
+    /**
+     * Permanently deletes this group's database on {@link GroupSession.destroyLocalState}.
+     * When omitted the session clears the records it knows about instead.
+     */
+    dropDatabase?: () => Promise<void>;
     /**
      * The bounded convergence window, derived from the history tree on load (never
      * persisted separately). Set by the internal loader (`GroupRegistry`); fresh
@@ -80,9 +71,8 @@ export type GroupSessionOptions<THistory extends GroupSessionHistory | undefined
      */
     retained?: RetainedHistoryStore;
     /**
-     * A full-fork history tree rehydrated from {@link rewindStore} on load. When
-     * omitted and a `rewindStore` is set, a fresh tree is bound to that store and
-     * flushed on {@link GroupSession.save}.
+     * A full-fork history tree rehydrated from storage on load. When omitted, a
+     * fresh tree is bound to storage and flushed on {@link GroupSession.save}.
      */
     historyTree?: GroupHistoryTree;
     /**
@@ -98,7 +88,6 @@ export type GroupSessionOptions<THistory extends GroupSessionHistory | undefined
      * to retain everything can raise both.
      */
     ingestionPool?: IngestionPoolOptions;
-    history?: THistory;
     onStateChanged?: (state: ClientState) => void;
     /** Lifecycle, convergence or membership authority changed. */
     onChanged?: () => void;
@@ -118,17 +107,23 @@ export type GroupSessionOptions<THistory extends GroupSessionHistory | undefined
     audit?: AuditSink;
     /** Required when `audit` is set; contains stable engine/account/session metadata. */
     auditContext?: AuditContextOptions;
+    /** @internal Admission capability owned by this cryptographic incarnation. */
+    assertAdmission?: () => void;
 };
 export declare function ingestResultDisposition(result: IngestResult): Disposition;
-export declare class GroupSession<THistory extends GroupSessionHistory | undefined = undefined> {
+/** Recheck the pinned cutoff immediately before emitting or yielding a result. */
+export declare function redactExpiredResult(result: DispositionedIngestResult): DispositionedIngestResult;
+export declare class GroupSession {
     #private;
     readonly ciphersuite: CiphersuiteImpl;
-    readonly store: GenericKeyValueStore<SerializedClientState>;
-    readonly rewindStore?: GenericKeyValueStore<Uint8Array>;
-    readonly ingestStateStore?: GenericKeyValueStore<Uint8Array>;
-    readonly lifecycleStore?: GenericKeyValueStore<Uint8Array>;
-    readonly history: THistory;
-    constructor(options: GroupSessionOptions<THistory>);
+    /** This group's database. */
+    readonly database: MarmotGroupDatabase;
+    /**
+     * Access to the database's singleton group record.
+     * @internal
+     */
+    readonly records: GroupRecordStore;
+    constructor(options: GroupSessionOptions);
     get removalEvidence(): RemovalEvidence | undefined;
     /** Side-effect-free hydration used before a loaded facade becomes observable. */
     hydrateRemovalEvidence(): Promise<void>;
@@ -184,6 +179,19 @@ export declare class GroupSession<THistory extends GroupSessionHistory | undefin
     mediaSourceForRumor(rumorId: string): Promise<string | undefined>;
     save(force?: boolean): Promise<void>;
     /**
+     * Whether {@link referenceMediaForRumor} would find a delivery state for
+     * the rumor's media: the read-only check `client.media.list()` uses, so it
+     * agrees with `download()`, including for removed and disbanded groups.
+     */
+    canReferenceMediaForRumor(rumorId: string): Promise<boolean>;
+    /**
+     * References a stored message's attachments to its delivery state when the
+     * state is still retained, so a message stored without a reference (before
+     * media secrets were kept) becomes downloadable for its whole lifetime.
+     * Returns whether a reference was added.
+     */
+    referenceMediaForRumor(rumorId: string): Promise<boolean>;
+    /**
      * Re-scores the persisted fork history against the current tip and switches to
      * the canonical branch if a competing fork now wins (`convergence.md`), then
      * persists a resulting switch. Sources candidates from the history tree, so a
@@ -203,6 +211,10 @@ export declare class GroupSession<THistory extends GroupSessionHistory | undefin
     driveConvergence(): Promise<DispositionedIngestResult[]>;
     /** Close admission synchronously, before asynchronous media/store cleanup. */
     beginDestroy(): void;
+    /**
+     * Deletes this group's local state. Repeat calls share one cleanup; a
+     * failed cleanup can be retried.
+     */
     destroyLocalState(): Promise<void>;
     /** Returns authoritative terminal evidence, failing closed on corrupt bytes. */
     disbandTombstone(): Promise<DisbandTombstone | undefined>;
@@ -217,7 +229,7 @@ export declare class GroupSession<THistory extends GroupSessionHistory | undefin
      * durable write is authoritative even if any later store operation fails.
      */
     persistSelectedDisband(evidence: DisbandCandidateEvidence): Promise<DisbandTombstone>;
-    /** Releases engine resources (the settle-check timer); call on teardown (B5). */
+    /** Release the group's settle and expiry timers and unloaded plaintext. */
     dispose(): void;
     /** @internal Keep recovery writes inside the owner's destruction and retention barriers. */
     persistPublication(operation: () => Promise<unknown>): Promise<void>;
@@ -229,7 +241,10 @@ export declare class GroupSession<THistory extends GroupSessionHistory | undefin
     send(intent: GroupSessionSendIntent): Promise<GroupEffects>;
     /** Persists irreversible terminal intent before returning publish work. */
     requestDisband(): Promise<GroupEffects>;
-    /** Returns the hydrated durable disband request, if one exists. */
+    /**
+     * Returns the hydrated durable disband request, if one exists. A selected
+     * disband settles every request, so a disbanded group has none.
+     */
     disbandRequest(): Promise<DisbandRequest | undefined>;
     /** Builds the atomic active+required lifecycle enablement commit. */
     enableGroupDisbanding(): Promise<GroupEffects>;
@@ -253,5 +268,7 @@ export declare class GroupSession<THistory extends GroupSessionHistory | undefin
     acknowledgeConvergenceEffect(result: Extract<DispositionedIngestResult, {
         kind: "stateInvalidated" | "stateRevalidated";
     }>): Promise<void>;
+    /** Complete startup cleanup; re-check the active database after adoption. */
+    readyForHistory(): Promise<void>;
 }
 export type ProposalBuilder<Args extends unknown[], T extends Proposal | Proposal[]> = (...args: Args) => import("../../engine/types.js").ProposalAction<T>;

@@ -2,6 +2,7 @@ import { Decoder } from "./codec/tlsDecoder.js";
 import { Encoder } from "./codec/tlsEncoder.js";
 import { CiphersuiteImpl } from "./crypto/ciphersuite.js";
 import { PathSecrets } from "./pathSecrets.js";
+import { RatchetTree } from "./ratchetTree.js";
 /** @public */
 export interface PrivateKeyPath {
     leafIndex: number;
@@ -15,4 +16,4 @@ export declare const privateKeyPathDecoder: Decoder<PrivateKeyPath>;
 export declare function mergePrivateKeyPaths(a: PrivateKeyPath, b: PrivateKeyPath): PrivateKeyPath;
 /** @public */
 export declare function updateLeafKey(path: PrivateKeyPath, newKey: Uint8Array): PrivateKeyPath;
-export declare function toPrivateKeyPath(pathSecrets: PathSecrets, leafIndex: number, cs: CiphersuiteImpl): Promise<PrivateKeyPath>;
+export declare function toPrivateKeyPath(pathSecrets: PathSecrets, leafIndex: number, cs: CiphersuiteImpl, tree: RatchetTree): Promise<PrivateKeyPath>;

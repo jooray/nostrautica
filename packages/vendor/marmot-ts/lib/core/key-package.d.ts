@@ -52,6 +52,11 @@ export type GenerateKeyPackageOptions = {
      */
     createdAt?: number;
     ciphersuiteImpl: CiphersuiteImpl;
+    /**
+     * The crypto provider whose ciphersuites the default capabilities advertise
+     * when `capabilities` is omitted. Defaults to the ts-mls default provider.
+     */
+    cryptoProvider?: CryptoProvider;
 };
 /**
  * Generates a Marmot KeyPackage carrying a `0x8009` account identity proof on
@@ -60,4 +65,4 @@ export type GenerateKeyPackageOptions = {
  * @see refs/marmot/foundation/key-packages.md
  * @see refs/marmot/app-components/account-identity-proof-v2.md
  */
-export declare function generateKeyPackage({ credential, capabilities, lifetime, extensions, isLastResort, signer, createdAt, signatureKeyPair: suppliedSignatureKeyPair, ciphersuiteImpl, }: GenerateKeyPackageOptions): Promise<CompleteKeyPackage>;
+export declare function generateKeyPackage({ credential, capabilities, lifetime, extensions, isLastResort, signer, createdAt, signatureKeyPair: suppliedSignatureKeyPair, ciphersuiteImpl, cryptoProvider, }: GenerateKeyPackageOptions): Promise<CompleteKeyPackage>;

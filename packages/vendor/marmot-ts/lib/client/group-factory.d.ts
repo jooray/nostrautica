@@ -1,28 +1,20 @@
 /** @module @category Client - Group Manager */
 import { EventSigner } from "applesauce-core";
+import type { MediaCacheStore } from "./media/store.js";
 import type { NostrEvent } from "applesauce-core/helpers/event";
-import { CiphersuiteName, CryptoProvider } from "../vendor/ts-mls/index.js";
-import type { SerializedClientState } from "../core/client-state.js";
+import { CiphersuiteName, ClientState, CryptoProvider } from "../vendor/ts-mls/index.js";
 import type { ConvergencePolicy } from "../core/convergence.js";
 import type { IngestionPoolOptions } from "../engine/ingestion-pool.js";
 import type { AuditContextOptions, AuditSink } from "../audit/index.js";
 import { SimpleGroupOptions } from "../core/group.js";
-import type { GenericKeyValueStore } from "../utils/key-value.js";
-import { BaseGroupHistory, BaseGroupMedia, GroupHistoryFactory, GroupMediaFactory, MarmotGroup } from "./group/marmot-group.js";
+import type { GroupStorageHandle } from "./storage/group-registry.js";
+import { MarmotGroup } from "./group/marmot-group.js";
 import { type VerifyEventMethod } from "./verify.js";
 import type { NostrNetworkInterface } from "./nostr-interface.js";
 /** Options accepted by {@link GroupFactory}. */
-export type GroupFactoryOptions<THistory extends BaseGroupHistory | undefined = undefined, TMedia extends BaseGroupMedia | undefined = undefined> = {
-    store: GenericKeyValueStore<SerializedClientState>;
-    ingestStateStore: GenericKeyValueStore<Uint8Array>;
-    lifecycleStore: GenericKeyValueStore<Uint8Array>;
-    /** Dedicated store for the per-group rewind-history blob (optional). */
-    rewindStore?: GenericKeyValueStore<Uint8Array>;
-    /**
-     * Persisted removed-inactive marker store (D-12) inherited by new groups;
-     * see {@link MarmotGroupOptions.removedMarkerStore}.
-     */
-    removedMarkerStore?: GenericKeyValueStore<boolean>;
+export type GroupFactoryOptions = {
+    /** Registers a new group and opens its database (see `GroupRegistry.prepare`). */
+    prepare: (state: ClientState) => Promise<GroupStorageHandle>;
     signer: EventSigner;
     network: NostrNetworkInterface;
     /** Optional forensic audit sink inherited by new groups. */
@@ -30,8 +22,6 @@ export type GroupFactoryOptions<THistory extends BaseGroupHistory | undefined = 
     /** Required when `audit` is set; contains stable engine/account/session metadata. */
     auditContext?: AuditContextOptions;
     cryptoProvider?: CryptoProvider;
-    historyFactory?: GroupHistoryFactory<THistory>;
-    mediaFactory?: GroupMediaFactory<TMedia>;
     /** Convergence policy applied to newly created/imported groups. */
     convergencePolicy?: ConvergencePolicy;
     /** Ingestion-pool tuning applied to newly created/imported groups. */
@@ -42,6 +32,8 @@ export type GroupFactoryOptions<THistory extends BaseGroupHistory | undefined = 
      * Defaults to applesauce's `verifyEvent`.
      */
     verifyEvent?: VerifyEventMethod;
+    /** The client's media cache, holding new groups' current image. */
+    mediaStore?: MediaCacheStore;
 };
 /** Options for creating a group through {@link GroupsManager.create}. */
 export type CreateGroupOptions = SimpleGroupOptions & {
@@ -70,9 +62,9 @@ export type CreateGroupOptions = SimpleGroupOptions & {
  * seam (darkmatter's `do_create_group`). The factory only constructs and
  * persists; caching/eventing is the registry's job.
  */
-export declare class GroupFactory<THistory extends BaseGroupHistory | undefined = any, TMedia extends BaseGroupMedia | undefined = any> {
+export declare class GroupFactory {
     #private;
-    constructor(options: GroupFactoryOptions<THistory, TMedia>);
+    constructor(options: GroupFactoryOptions);
     /**
      * Creates and persists a new simple group with the manager's signer as the
      * sole initial admin. The returned group is saved but not cached — the
@@ -91,5 +83,5 @@ export declare class GroupFactory<THistory extends BaseGroupHistory | undefined 
      * before any state exists when `invitees` is non-empty and `relays` is
      * absent, empty, or contains an invalid relay URL.
      */
-    create(name: string, options?: CreateGroupOptions): Promise<MarmotGroup<THistory, TMedia>>;
+    create(name: string, options?: CreateGroupOptions): Promise<MarmotGroup>;
 }

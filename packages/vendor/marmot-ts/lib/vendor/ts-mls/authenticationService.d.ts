@@ -1,7 +1,26 @@
 import { Credential } from "./credential.js";
 /** @public */
 export interface AuthenticationService {
-    validateCredential(credential: Credential, signaturePublicKey: Uint8Array): Promise<boolean>;
+    validateCredentialBatch(batches: CredentialBatchItem[][]): Promise<AuthenticationResult>;
+    batchSize: number;
 }
+/** @public */
+export interface CredentialBatchItem {
+    credential: Credential;
+    signaturePublicKey: Uint8Array;
+    oldCredential?: CredentialWithKey;
+}
+/** @public */
+export interface CredentialWithKey {
+    credential: Credential;
+    signaturePublicKey: Uint8Array;
+}
+/** @public */
+export type AuthenticationResult = {
+    kind: "ok";
+} | {
+    kind: "error";
+    error: string;
+};
 /** @public */
 export declare const unsafeTestingAuthenticationService: AuthenticationService;

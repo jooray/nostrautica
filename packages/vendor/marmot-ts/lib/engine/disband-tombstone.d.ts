@@ -8,16 +8,26 @@ export interface DisbandTombstone {
     readonly actorPubkey: string;
     readonly notificationState: DisbandNotificationState;
 }
-export declare function disbandTombstoneKey(groupIdHex: string): string;
-/** First durable terminal authority; includes the non-secret repair projection. */
+/**
+ * The persisted form of a {@link DisbandTombstone}. The group id is implicit:
+ * the record lives in the group's own storage.
+ */
+export interface StoredDisbandTombstone {
+    readonly selectedEpoch: number;
+    /** Disband commit digest (hex). */
+    readonly commitDigest: string;
+    readonly actorPubkey: string;
+    readonly notificationState: DisbandNotificationState;
+}
+/**
+ * First durable terminal authority: the tombstone plus the non-secret repair
+ * projection (a scrubbed serialized `ClientState`), persisted together.
+ */
 export interface DisbandTerminalIntent {
     readonly tombstone: DisbandTombstone;
     readonly registryState: Uint8Array;
 }
-export declare function disbandTerminalIntentKey(groupIdHex: string): string;
-export declare function encodeDisbandTerminalIntent(intent: DisbandTerminalIntent): Uint8Array;
-export declare function decodeDisbandTerminalIntent(data: Uint8Array): DisbandTerminalIntent;
-/** Non-secret, scrubbed MLS shell used only to construct the terminal facade. */
-export declare function disbandRegistryStateKey(groupIdHex: string): string;
-export declare function encodeDisbandTombstone(tombstone: DisbandTombstone): Uint8Array;
-export declare function decodeDisbandTombstone(data: Uint8Array): DisbandTombstone;
+/** The persisted form of a tombstone; throws when the tombstone is invalid. */
+export declare function toStoredDisbandTombstone(tombstone: DisbandTombstone): StoredDisbandTombstone;
+/** Validates a persisted tombstone of the group `groupId`; throws when malformed. */
+export declare function fromStoredDisbandTombstone(value: unknown, groupId: Uint8Array): DisbandTombstone;

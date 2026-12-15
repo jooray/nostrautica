@@ -4,7 +4,6 @@ import { type AccountIdentityProofRejectReason, type GroupProfileSupport } from 
 import { type ConvergenceStatus } from "../core/convergence-status.js";
 import { type GroupLifecycleState } from "../core/group-lifecycle.js";
 import { type AuditContextOptions, type AuditSink } from "../audit/index.js";
-import type { GenericKeyValueStore } from "../utils/key-value.js";
 import { type RemovalAttribution, type RemovalRecovery } from "./fork-recovery.js";
 import { GroupHistoryTree } from "./history-tree.js";
 import type { HistoryRetentionPin, HistoryRetentionOptions, HistoryRetentionPlan } from "./retention.js";
@@ -12,7 +11,7 @@ import { type IngestionPoolOptions } from "./ingestion-pool.js";
 import { type StateNotification } from "./state-notifications.js";
 import { RetainedHistoryStore } from "./retained-store.js";
 import type { ConvergencePassState, DisbandCandidateEvidence, DispositionedIngestResult, GroupPeeler, PendingState, SendIntent, SendResult } from "./types.js";
-import { type DisbandRequest } from "./disband-request.js";
+import { type DisbandRecordStore, type DisbandRequest } from "./disband-request.js";
 /**
  * Thrown by {@link MarmotGroupEngine.send} (`case "commit"`) when a removal
  * commit's auto-coupled admin-policy update would leave the resulting epoch
@@ -138,8 +137,8 @@ export type MarmotGroupEngineOptions<TEnvelope> = {
     audit?: AuditSink;
     /** Required when `audit` is set; contains stable engine/account/session metadata. */
     auditContext?: AuditContextOptions;
-    /** Durable lifecycle records shared with terminal settlement. */
-    lifecycleStore?: GenericKeyValueStore<Uint8Array>;
+    /** The group's durable store for lifecycle (disband) records. */
+    storage?: DisbandRecordStore;
 };
 /**
  * Transport-agnostic MLS group state machine: ingest, send intents, fork
@@ -227,11 +226,15 @@ export declare class MarmotGroupEngine<TEnvelope> {
      */
     get convergenceStatus(): ConvergenceStatus;
     exportDeliveredPayloads(): import("./delivered-payloads.js").DeliveredAppPayload<TEnvelope>[];
+    /** Release elapsed plaintext evidence, preserving protocol history and dedup. */
+    expireDeliveredPayloads(now: bigint): void;
+    importDeliveryWitness(stateTag: string, epoch: number, envelope: TEnvelope, transportId: string, rumorId: string): void;
+    exportDeliveryWitnesses(): import("./delivered-payloads.js").DeliveryWitness<TEnvelope>[];
     /** Permanently close plaintext delivery bookkeeping on local destruction. */
     destroyDeliveredPayloads(): void;
     /** Rewind obligations awaiting the transport owner's durable handoff. */
-    exportInvalidatedPayloads(): import("./delivered-payloads.js").DeliveredAppPayload<TEnvelope>[];
-    acknowledgeInvalidatedPayloads(entries: Iterable<import("./delivered-payloads.js").DeliveredAppPayload<TEnvelope>>): void;
+    exportInvalidatedPayloads(): import("./delivered-payloads.js").InvalidatedDelivery<TEnvelope>[];
+    acknowledgeInvalidatedPayloads(entries: Iterable<import("./delivered-payloads.js").InvalidatedDelivery<TEnvelope>>): void;
     importDeliveredPayloads(entries: import("./delivered-payloads.js").DeliveredAppPayload<TEnvelope>[]): void;
     /** Snapshot of the active immutable pass, exposed for scheduler diagnostics. */
     get convergencePass(): ConvergencePassState | undefined;

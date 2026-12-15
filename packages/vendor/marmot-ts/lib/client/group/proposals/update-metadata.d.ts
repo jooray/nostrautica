@@ -37,3 +37,10 @@ export declare function proposeUpdateMetadata(metadata: UpdateGroupMetadata): Pr
  * Unsupported legacy-profile parents remain unsupported.
  */
 export declare function proposeSetEncryptedMediaPolicy(policy: EncryptedMediaPolicyV2 | null, required?: boolean): ProposalAction<Proposal[]>;
+/**
+ * Replace the group's default Blossom media endpoints (enabling encrypted
+ * media if it was off). Locator kinds the current policy already allows stay
+ * allowed, plus `blossom-v1`; endpoints of other kinds are dropped. Members
+ * fetch older attachments through their own locators and the new endpoints.
+ */
+export declare function proposeSetMediaEndpoints(baseUrls: string[]): ProposalAction<Proposal[]>;

@@ -26,6 +26,14 @@ export type MediaCryptoFields = Pick<MediaAttachment, "plaintextSha256" | "media
  * @returns 32-byte ChaCha20-Poly1305 encryption key
  */
 export declare function deriveMediaEncryptionKey(clientState: ClientState, ciphersuite: CiphersuiteImpl, attachment: MediaCryptoFields): Promise<Uint8Array>;
+/**
+ * Exports the 32-byte source-epoch media secret
+ * `MLS-Exporter("marmot", "encrypted-media", 32)` of a state. Every
+ * attachment sent in that state derives its file key from it with
+ * {@link deriveMediaFileKey}. Secret: never log or transmit it, and zero it
+ * when done.
+ */
+export declare function exportMediaSecret(clientState: ClientState, ciphersuite: CiphersuiteImpl): Promise<Uint8Array>;
 /** Derive from a retained 32-byte source-epoch media exporter, never a file key. */
 export declare function deriveMediaFileKey(mediaSecret: Uint8Array, attachment: MediaCryptoFields): Uint8Array;
 /**

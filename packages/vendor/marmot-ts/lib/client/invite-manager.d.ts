@@ -2,7 +2,7 @@ import type { Rumor } from "applesauce-common/helpers/gift-wrap";
 import type { EventSigner } from "applesauce-core/factories";
 import { kinds, KnownEvent, type NostrEvent } from "applesauce-core/helpers/event";
 import { EventEmitter } from "eventemitter3";
-import type { GenericKeyValueStore } from "../utils/key-value.js";
+import type { MarmotAccountDatabase } from "./storage/database/types.js";
 import type { NostrNetworkInterface, Unsubscribable } from "./nostr-interface.js";
 import { type RejectReason, type VerifyEventMethod } from "./verify.js";
 /** A received gift wrap event (kind 1059) that hasn't been decrypted yet */
@@ -14,14 +14,8 @@ export interface ReceivedGiftWrap extends KnownEvent<kinds.GiftWrap> {
  */
 export interface UnreadInvite extends Rumor {
 }
-/**
- * Discriminated union for entries stored in the invite store.
- */
-export type StoredInviteEntry = {
-    type: "seen";
-    ids: string[];
-} | {
-    type: "received";
+/** A stored gift wrap awaiting (or partway through) decryption. */
+export type ReceivedInviteRecord = {
     giftwrap: ReceivedGiftWrap;
     /** Written before prompting; automatic listening never retries an attempt. */
     attempted?: boolean;
@@ -29,9 +23,6 @@ export type StoredInviteEntry = {
     rumor?: UnreadInvite;
     /** Permanently invalid plaintext; only source cleanup remains. */
     invalid?: boolean;
-} | {
-    type: "unread";
-    rumor: UnreadInvite;
 };
 /**
  * Events emitted by InviteManager
@@ -58,8 +49,8 @@ export type InviteManagerEvents = {
 export interface InviteManagerOptions {
     /** Signer for decrypting gift wraps */
     signer: EventSigner;
-    /** Storage backend for invite entries */
-    store: GenericKeyValueStore<StoredInviteEntry>;
+    /** The account database; invites live in its `invites` table. */
+    database: MarmotAccountDatabase;
     /** The nostr relay pool, used by {@link InviteManager.listen}. */
     network: NostrNetworkInterface;
     /**
@@ -89,17 +80,19 @@ export interface InviteManagerOptions {
  * 3. SEEN: Event ID tracked to prevent re-processing
  * 4. (DELETED): Read invites are removed from storage
  *
- * Store layout:
- * - `__seen` key holds a serialized set of all seen event IDs
- * - `received:<eventId>` keys hold gift wraps and optional retry/transition state
- * - `unread:<rumorId>` keys hold decrypted welcome rumors
+ * Storage layout (account `invites` table):
+ * - `received` rows (gift wrap id) hold gift wraps and retry/transition state
+ * - `unread` rows (rumor id) hold decrypted welcome rumors
+ * - `seen` rows (gift wrap id) are tombstones left once a gift wrap is done;
+ *   any row for a gift wrap id marks it seen (deduplication)
  */
 export declare class InviteManager extends EventEmitter<InviteManagerEvents> {
     #private;
     private signer;
-    private store;
+    private database;
+    private received;
+    private unread;
     private network;
-    private seenCache;
     private readonly unreadRecovery;
     private processing;
     constructor(options: InviteManagerOptions);
@@ -117,10 +110,6 @@ export declare class InviteManager extends EventEmitter<InviteManagerEvents> {
      * inviters deliver Welcomes. Subscribing elsewhere silently misses invites.
      */
     listen(relays: string[]): Promise<Unsubscribable>;
-    /** Lazily load the seen set from store into memory */
-    private getSeenSet;
-    /** Persist the in-memory seen set to the store */
-    private persistSeen;
     /**
      * Ingest a gift wrap event (kind 1059).
      *

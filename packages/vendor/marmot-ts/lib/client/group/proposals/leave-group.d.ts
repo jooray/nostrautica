@@ -13,6 +13,10 @@ import { ProposalAction } from "../marmot-group.js";
  * sender regardless of how many leaves they hold; the leaf lookup here only
  * guards that the caller is actually a member.
  *
+ * Throws when a remaining member's leaf does not advertise `self_remove`
+ * (possible in groups not created by marmot-ts, which need not require it):
+ * nobody could commit the proposal, so the member must be removed instead.
+ *
  * @param pubkey - The Nostr public key (hex string) of the member leaving.
  * @returns A {@link ProposalAction} yielding one {@link ProposalSelfRemove}.
  */

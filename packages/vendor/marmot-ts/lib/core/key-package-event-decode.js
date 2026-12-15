@@ -1,5 +1,5 @@
 import { ciphersuites, decode, defaultCredentialTypes, mlsMessageDecoder, wireformats, } from "../vendor/ts-mls/index.js";
-import { decodeContent } from "../utils/encoding.js";
+import { decodeBase64Content } from "../utils/encoding.js";
 import { getTagValue } from "../utils/nostr.js";
 import { isValidRelayUrl, normalizeRelayUrl } from "../utils/relay-url.js";
 import { getListTag } from "../utils/tag-cardinality.js";
@@ -11,7 +11,7 @@ export function getKeyPackage(event) {
     // Transport byte encoding is always standard base64; the spec forbids an
     // `encoding` tag and forbids switching decoders based on one
     // (transports/nostr.md "Transport byte encoding").
-    const content = decodeContent(event.content, "base64");
+    const content = decodeBase64Content(event.content);
     // The spec frames kind-30443 content as an MLSMessage with wire_format
     // mls_key_package (transports/nostr.md), a 4-byte header (ProtocolVersion
     // 00 01 + WireFormat 00 05) ahead of the inner KeyPackage. This mirrors the

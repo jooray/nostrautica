@@ -1,26 +1,32 @@
-import { addHistoricalReceiverData, applyProposals, makePskIndex, nextEpochContext, processProposal, throwIfDefined, validateLeafNodeCredentialAndKeyUniqueness, validateLeafNodeUpdateOrCommit, } from "./clientState.js";
+import { addHistoricalReceiverData, applyProposals, makePskIndex, nextEpochContext, processProposal, } from "./clientState.js";
+import { throwIfDefined } from "./validation.js";
 import { applyUpdatePathSecret } from "./createCommit.js";
-import { deriveSecret } from "./crypto/kdf.js";
 import { verifyConfirmationTag } from "./framedContent.js";
 import { acceptAll } from "./incomingMessageAction.js";
 import { initializeEpoch } from "./keySchedule.js";
 import { unprotectPrivateMessage } from "./messageProtection.js";
 import { unprotectPublicMessage } from "./messageProtectionPublic.js";
-import { CryptoVerificationError, InternalError, ValidationError } from "./mlsError.js";
-import { pathToRoot } from "./pathSecrets.js";
+import { CryptoVerificationError, ValidationError } from "./mlsError.js";
+import { derivePathSecrets } from "./pathSecrets.js";
 import { mergePrivateKeyPaths, toPrivateKeyPath } from "./privateKeyPath.js";
 import { findBlankLeafNodeIndex, addLeafNodeMutable } from "./ratchetTree.js";
 import { createSecretTree } from "./secretTree.js";
 import { getSenderLeafNodeIndex, senderTypes } from "./sender.js";
 import { treeHashRoot } from "./treeHash.js";
 import { deriveTreeHashCache } from "./createCommit.js";
-import { leafToNodeIndex, leafWidth, nodeToLeafIndex, root, toLeafIndex, toNodeIndex, } from "./treemath.js";
+import { leafToNodeIndex, leafWidth, nodeToLeafIndex, toLeafIndex, toNodeIndex, } from "./treemath.js";
 import { applyUpdatePath } from "./updatePath.js";
 import { addToMap } from "./util/addToMap.js";
 import { wireformats } from "./wireformat.js";
 import { zeroOutUint8Array } from "./util/byteArray.js";
+import { constantTimeEqual } from "./util/constantTimeCompare.js";
 import { contentTypes } from "./contentType.js";
 import { resolveClientConfig } from "./clientConfig.js";
+import { defaultLifetimeConfig } from "./lifetimeConfig.js";
+import { defaultProposalTypes } from "./defaultProposalType.js";
+import { findExtension } from "./extension.js";
+import { defaultExtensionTypes } from "./defaultExtensionType.js";
+import { validateKeyPackage } from "./validationStructural.js";
 /**
  * Process private message and apply proposal or commit and return the updated ClientState or return an application message
  *
@@ -51,7 +57,7 @@ export async function processPrivateMessage(params) {
                     newState,
                     consumed: result.consumed,
                     aad: result.content.content.authenticatedData,
-                    senderLeafIndex: getSenderLeafNodeIndex(result.content.content.sender),
+                    senderLeafIndex: result.senderLeafIndex,
                 };
             }
             else {
@@ -71,7 +77,7 @@ export async function processPrivateMessage(params) {
             newState: updatedState,
             consumed: result.consumed,
             aad: result.content.content.authenticatedData,
-            senderLeafIndex: getSenderLeafNodeIndex(result.content.content.sender),
+            senderLeafIndex: result.senderLeafIndex,
         };
     }
     else if (result.content.content.contentType === contentTypes.commit) {
@@ -84,6 +90,7 @@ export async function processPrivateMessage(params) {
             actionTaken,
             consumed: [...result.consumed, ...consumed],
             aad: result.content.content.authenticatedData,
+            senderLeafIndex: result.senderLeafIndex,
         };
     }
     else {
@@ -101,14 +108,16 @@ export async function processPrivateMessage(params) {
                 actionTaken: action,
                 consumed: result.consumed,
                 aad: result.content.content.authenticatedData,
+                senderLeafIndex: result.senderLeafIndex,
             };
         else
             return {
                 kind: "newState",
-                newState: await processProposal(updatedState, result.content, result.content.content.proposal, cipherSuite.hash),
+                newState: await processProposal(updatedState, result.content, result.content.content.proposal, toLeafIndex(result.senderLeafIndex), resolveClientConfig(context.clientConfig), context.authService, cipherSuite),
                 actionTaken: action,
                 consumed: result.consumed,
                 aad: result.content.content.authenticatedData,
+                senderLeafIndex: result.senderLeafIndex,
             };
     }
 }
@@ -122,8 +131,10 @@ export async function processPublicMessage(params) {
     const clientConfig = resolveClientConfig(context.clientConfig);
     const pm = params.publicMessage;
     const callback = params.callback ?? acceptAll;
-    if (pm.content.epoch < state.groupContext.epoch)
-        throw new ValidationError("Cannot process message, epoch too old");
+    if (!constantTimeEqual(pm.content.groupId, state.groupContext.groupId))
+        throw new ValidationError("Group ID mismatch");
+    if (pm.content.epoch !== state.groupContext.epoch)
+        throw new ValidationError("Could not validate epoch");
     const content = await unprotectPublicMessage(state.keySchedule.membershipKey, state.groupContext, state.ratchetTree, pm, cipherSuite);
     if (content.content.contentType === contentTypes.proposal) {
         const action = callback({
@@ -136,13 +147,15 @@ export async function processPublicMessage(params) {
                 actionTaken: action,
                 consumed: [],
                 aad: content.content.authenticatedData,
+                sender: content.content.sender,
             };
         else
             return {
-                newState: await processProposal(state, content, content.content.proposal, cipherSuite.hash),
+                newState: await processProposal(state, content, content.content.proposal, getSenderLeafNodeIndex(content.content.sender), resolveClientConfig(context.clientConfig), context.authService, cipherSuite),
                 actionTaken: action,
                 consumed: [],
                 aad: content.content.authenticatedData,
+                sender: content.content.sender,
             };
     }
     else {
@@ -156,11 +169,19 @@ async function processCommit(state, content, auth, wireformat, pskSearch, callba
         throw new ValidationError("Could not validate epoch");
     const senderLeafIndex = content.sender.senderType === senderTypes.member ? toLeafIndex(content.sender.leafIndex) : undefined;
     const mutableTree = state.ratchetTree.slice();
-    const result = await applyProposals(state, mutableTree, content.commit.proposals, senderLeafIndex, pskSearch, false, clientConfig, authService, cs);
+    const result = await applyProposals(state, mutableTree, content.commit.path, content.commit.proposals, senderLeafIndex, pskSearch, clientConfig, authService, false, cs);
     const action = callback({ kind: "commit", senderLeafIndex, proposals: result.allProposals });
     if (action === "reject") {
-        return { newState: state, actionTaken: action, consumed: [], aad: content.authenticatedData };
+        return {
+            newState: state,
+            actionTaken: action,
+            consumed: [],
+            aad: content.authenticatedData,
+            sender: content.sender,
+        };
     }
+    if (result.needsUpdatePath && content.commit.path === undefined)
+        throw new ValidationError("Update path is required");
     if (result.selfRemoved) {
         return {
             newState: {
@@ -172,20 +193,12 @@ async function processCommit(state, content, auth, wireformat, pskSearch, callba
             actionTaken: action,
             consumed: [],
             aad: content.authenticatedData,
+            sender: content.sender,
         };
     }
-    if (content.commit.path !== undefined) {
-        const committerLeafIndex = senderLeafIndex ??
-            (result.additionalResult.kind === "externalCommit" ? result.additionalResult.newMemberLeafIndex : undefined);
-        if (committerLeafIndex === undefined)
-            throw new ValidationError("Cannot verify commit leaf node because no commiter leaf index found");
-        throwIfDefined(await validateLeafNodeUpdateOrCommit(content.commit.path.leafNode, committerLeafIndex, state.groupContext, authService, cs.signature));
-        throwIfDefined(await validateLeafNodeCredentialAndKeyUniqueness(mutableTree, content.commit.path.leafNode, committerLeafIndex));
-    }
-    if (result.needsUpdatePath && content.commit.path === undefined)
-        throw new ValidationError("Update path is required");
-    const updatedExtensions = result.additionalResult.kind === "reinit" ? undefined : result.additionalResult.extensions;
-    const groupContextWithExtensions = updatedExtensions !== undefined ? { ...state.groupContext, extensions: updatedExtensions } : state.groupContext;
+    const groupContextWithExtensions = result.additionalResult.kind === "memberCommit" && result.additionalResult.extensions !== undefined
+        ? { ...state.groupContext, extensions: result.additionalResult.extensions }
+        : state.groupContext;
     const proposalTouchedLeaves = [...result.updatedLeaves, ...result.removedLeaves];
     const [pkp, commitSecret, newTreeHash, treeHashCache] = await applyTreeUpdate(content.commit.path, content.sender, mutableTree, cs, state, groupContextWithExtensions, result.additionalResult.kind === "memberCommit"
         ? result.additionalResult.addedLeafNodes.map((l) => leafToNodeIndex(toLeafIndex(l[0])))
@@ -224,6 +237,7 @@ async function processCommit(state, content, auth, wireformat, pskSearch, callba
         actionTaken: action,
         consumed,
         aad: content.authenticatedData,
+        sender: content.sender,
     };
 }
 async function applyTreeUpdate(path, sender, mutableTree, cs, state, groupContext, excludeNodes, kdf, proposalTouchedLeaves) {
@@ -235,7 +249,7 @@ async function applyTreeUpdate(path, sender, mutableTree, cs, state, groupContex
     if (sender.senderType === senderTypes.member) {
         const touched = [...proposalTouchedLeaves, toLeafIndex(sender.leafIndex)];
         const cache = deriveTreeHashCache(mutableTree.length, state.treeHashCache, touched);
-        await applyUpdatePath(mutableTree, toLeafIndex(sender.leafIndex), path, cs.hash, cache);
+        await applyUpdatePath(mutableTree, toLeafIndex(sender.leafIndex), path, cs.hash, cache, false, excludeNodes);
         const newTreeHash = await treeHashRoot(mutableTree, cs.hash, cache);
         const [pkp, commitSecret] = await updatePrivateKeyPath(mutableTree, state, toLeafIndex(sender.leafIndex), { ...groupContext, treeHash: newTreeHash, epoch: groupContext.epoch + 1n }, path, excludeNodes, cs);
         return [pkp, commitSecret, newTreeHash, cache];
@@ -245,7 +259,7 @@ async function applyTreeUpdate(path, sender, mutableTree, cs, state, groupContex
         const senderLeafIndex = nodeToLeafIndex(leafNodeIndex);
         const touched = [...proposalTouchedLeaves, senderLeafIndex];
         const cache = deriveTreeHashCache(mutableTree.length, state.treeHashCache, touched);
-        await applyUpdatePath(mutableTree, senderLeafIndex, path, cs.hash, cache, true);
+        await applyUpdatePath(mutableTree, senderLeafIndex, path, cs.hash, cache, true, excludeNodes);
         const newTreeHash = await treeHashRoot(mutableTree, cs.hash, cache);
         const [pkp, commitSecret] = await updatePrivateKeyPath(mutableTree, state, senderLeafIndex, { ...groupContext, treeHash: newTreeHash, epoch: groupContext.epoch + 1n }, path, excludeNodes, cs);
         return [pkp, commitSecret, newTreeHash, cache];
@@ -253,13 +267,8 @@ async function applyTreeUpdate(path, sender, mutableTree, cs, state, groupContex
 }
 async function updatePrivateKeyPath(tree, state, leafNodeIndex, groupContext, path, excludeNodes, cs) {
     const secret = await applyUpdatePathSecret(tree, state.privatePath, leafNodeIndex, groupContext, path, excludeNodes, cs);
-    const pathSecrets = await pathToRoot(tree, toNodeIndex(secret.nodeIndex), secret.pathSecret, cs.kdf);
-    const newPkp = mergePrivateKeyPaths(state.privatePath, await toPrivateKeyPath(pathSecrets, state.privatePath.leafIndex, cs));
-    const rootIndex = root(leafWidth(tree.length));
-    const rootSecret = pathSecrets[rootIndex];
-    if (rootSecret === undefined)
-        throw new InternalError("Could not find secret for root");
-    const commitSecret = await deriveSecret(rootSecret, "path", cs.kdf);
+    const { pathSecrets, commitSecret } = await derivePathSecrets(tree, secret.nodeIndex, secret.pathSecret, cs.kdf);
+    const newPkp = mergePrivateKeyPaths(state.privatePath, await toPrivateKeyPath(pathSecrets, state.privatePath.leafIndex, cs, tree));
     return [newPkp, commitSecret];
 }
 /** @public */
@@ -279,7 +288,7 @@ export async function processMessage(params) {
             publicMessage: message.publicMessage,
             callback: action,
         });
-        return { ...result, kind: "newState" };
+        return { ...result, kind: "newState", senderLeafIndex: getSenderLeafNodeIndex(result.sender) };
     }
     else
         return processPrivateMessage({
@@ -288,4 +297,23 @@ export async function processMessage(params) {
             privateMessage: message.privateMessage,
             callback: action,
         });
+}
+/** @public */
+export async function processKeyPackage(params) {
+    const requiredCapabilities = findExtension(defaultExtensionTypes.required_capabilities, params.state.groupContext.extensions);
+    throwIfDefined(await validateKeyPackage(params.keyPackage, params.state.groupContext, requiredCapabilities, false, params.context.clientConfig?.lifetimeConfig ?? defaultLifetimeConfig, params.context.cipherSuite.signature));
+    const credentialValid = await params.context.authService.validateCredentialBatch([
+        [
+            {
+                credential: params.keyPackage.leafNode.credential,
+                signaturePublicKey: params.keyPackage.leafNode.signaturePublicKey,
+            },
+        ],
+    ]);
+    if (credentialValid.kind === "error")
+        throw new ValidationError(`Could not validate credential: ${credentialValid.error}`);
+    return {
+        proposalType: defaultProposalTypes.add,
+        add: { keyPackage: params.keyPackage },
+    };
 }
