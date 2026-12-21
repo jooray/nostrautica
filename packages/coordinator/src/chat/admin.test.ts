@@ -421,6 +421,32 @@ describe("MarmotAdmin — add on approve / key package (§4.2)", () => {
     expect(store.isKpConsumed(COORD, "kp2")).toBe(true);
   });
 
+  // MDK 0.24 (MarmotKit 0.24, White Noise, the Android app) publishes a second,
+  // post-quantum key package (mls_ciphersuite 0x0020) in its own slot beside the
+  // classical one, and rotates both together, so the PQ one is often the newest.
+  // ts-mls cannot use it (it takes the legacy skip), so the warrant must go to the
+  // newest key package we can actually add, or the rejoin does nothing.
+  it("re-enrols with the classical key package when the device's newest one is post-quantum", async () => {
+    const store = freshStore();
+    const mls = new FakeMls();
+    const admin = makeAdmin(store, mls, [kpEvent(CHATKEY, "kp1")]);
+    await admin.ensureGroup({ coordinate: COORD, name: "n", description: "d", relays: [] });
+    store.upsertAttendee({ coordinate: COORD, pubkey: ACCOUNT, status: "approved", now: 1 });
+    store.upsertChatKey({ coordinate: COORD, accountPubkey: ACCOUNT, chatPubkey: CHATKEY, now: 1 });
+    await admin.syncMember(COORD, ACCOUNT);
+    expect(mls.invited).toEqual([CHATKEY]);
+
+    const classical = { ...kpEvent(CHATKEY, "kp2"), created_at: CREATED_AT - 2, tags: [["mls_ciphersuite", "0x0001"]] };
+    const pq = { ...kpEvent(CHATKEY, "kp2-pq"), created_at: CREATED_AT - 1, tags: [["mls_ciphersuite", "0x0020"]] };
+    mls.legacyKps.add(pq.id);
+    const admin2 = makeAdmin(store, mls, [pq, classical]);
+    expect(await admin2.handleAttestation(COORD, ACCOUNT, attest("add"), CREATED_AT)).toBe(true);
+
+    expect(mls.removed).toEqual([[CHATKEY]]);
+    expect(mls.invited).toEqual([CHATKEY, CHATKEY]);
+    expect(store.isKpConsumed(COORD, "kp2")).toBe(true);
+  });
+
   // The two halves of the re-enrolment handshake race each other on the wire: the
   // client publishes its rotated key package, THEN attests. The watcher therefore
   // sees the key package first, and must leave it unspent for the attestation.

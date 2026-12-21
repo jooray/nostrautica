@@ -105,7 +105,8 @@ paths, messages both ways, avatar commits followed by White Noise, and revoke.
 
 ## MDK 0.15+ members (Android app, current White Noise)
 
-The Android app runs MDK through MarmotKit (0.22.0, `android/tools/marmotkit/fetch.sh`).
+The Android app runs MDK through MarmotKit (the pinned release is the default in
+`android/tools/marmotkit/fetch.sh`).
 Since MDK 0.15 every MDK KeyPackage and leaf advertises
 `marmot.group.account-devices.v1` (**0x800d**), a component with no data. marmot-ts
 accepts such a member: the kind-30443 `app_components` tag lists 0x800d exactly as the
@@ -117,6 +118,19 @@ marmot-ts ("unsupported required component"), so the app never calls MDK's
 each KeyPackage weekly and after a Welcome uses it; the coordinator keeps such a member
 ("fresh 30443 … but no re-enrolment attestation") as for any rotation.
 
+**MDK 0.24 and the post-quantum suite.** MDK 0.24 turns the post-quantum ciphersuite
+(0x0020) on by default, and MarmotKit offers no option to turn it off. A 0.24 device
+publishes two KeyPackages in separate `d` slots, a classical one (0x0001) and a
+post-quantum one (0x0020), and rotates them together. marmot-ts and its ts-mls have
+no 0x0020, so the coordinator skips the post-quantum KeyPackage as not current and
+adds the classical one. The re-enrolment warrant goes to the newest *classical*
+KeyPackage (`isClassicalKeyPackage` in `admin.ts`). After joining, a 0.24 member
+sends one leaf-refresh commit (its leaf gains components 0x8013 and 0xf2e3). The
+coordinator and the PWA apply it. MDK upgrades a group to 0x0020 only once every
+member supports it, so a room with the coordinator in it stays classical. The opt-in
+`packages/coordinator/src/chat/wn-pq-interop.test.ts` (`NOSTRAUTICA_WN_BIN` pointing at
+a 0.24 `wn`/`wnd`) checks all of this against a real White Noise client.
+
 MDK 0.15's automatic rejoin of an `Unrecoverable` copy cannot be switched off. It asks
 an admin over the account inbox with a kind-1059 wrap around an MDK-private kind 1159.
 The coordinator's rumor-kind allowlist and the web app's Welcome-only invite reader drop
@@ -127,12 +141,10 @@ records no deliberate removal and re-adds nothing.
 
 
 Both the app and the coordinator run `@internet-privacy/marmot-ts`, vendored pre-built
-in `packages/vendor/marmot-ts` (with its ts-mls fork bundled inside) from
-`jooray/marmot-ts` branch `nostrautica-vendor-master-b795617`, which is unreleased
-upstream master `8040bfa` (v0.9.0 + KeyPackage publish acks and Welcome recovery) plus two
-fixes upstream does not have yet (#94 KeyPackage tag checks, and `connectAll` retrying a
-group whose connect failed). `packages/vendor/README.md` has the pin, the
-carried patches and the one-command re-vendor (`node scripts/vendor-marmot.mjs`).
+in `packages/vendor/marmot-ts` (with ts-mls bundled inside), built from clean upstream
+`marmot-protocol/marmot-ts` (the tag and commit are `"vendoredFrom"` in
+`packages/vendor/marmot-ts/package.json`). `packages/vendor/README.md` has the
+carried ts-mls patches and the one-command re-vendor (`node scripts/vendor-marmot.mjs`).
 
 This generation speaks the **current Marmot profile**. Every KeyPackage and leaf carries
 `marmot.member.account-identity-proof.v2` (component **0x8009**): a kind-450 event over

@@ -249,6 +249,17 @@ function kpCreatedAt(kp: AnyEvent): number {
   return typeof kp.created_at === "number" ? kp.created_at : 0;
 }
 
+/**
+ * Whether a kind-30443 key package is on the classical suite (0x0001), the only one
+ * ts-mls can add. MDK 0.24 devices publish a post-quantum key package
+ * (`mls_ciphersuite` 0x0020) in a second slot beside the classical one; an event
+ * without the tag is judged by the MLS layer as before.
+ */
+function isClassicalKeyPackage(kp: AnyEvent): boolean {
+  const suite = kp.tags.find((t) => t[0] === "mls_ciphersuite")?.[1];
+  return suite === undefined || Number.parseInt(suite, /^0x/i.test(suite) ? 16 : 10) === 0x0001;
+}
+
 export class MarmotAdmin {
   private readonly store: Store;
   private readonly mls: ChatMls;
@@ -778,9 +789,12 @@ export class MarmotAdmin {
         reenrolling = undefined;
       }
     }
+    // The warrant goes to the newest key package we can add: an MDK 0.24 device
+    // rotates its classical and post-quantum key packages together, and the
+    // post-quantum one (skipped below as not current) would otherwise use it up.
     const warrantKp = reenrolling
       ? candidates
-          .filter((kp) => kp.pubkey === reenrolling)
+          .filter((kp) => kp.pubkey === reenrolling && isClassicalKeyPackage(kp))
           .reduce<AnyEvent | undefined>((a, b) => (!a || kpCreatedAt(b) > kpCreatedAt(a) ? b : a), undefined)
       : undefined;
     let synced = true;
