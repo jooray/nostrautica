@@ -18,6 +18,11 @@ name: Release gate
 # under us. The trailing `# vX.Y.Z` comment records which release each SHA is.
 on:
   workflow_call:
+    inputs:
+      audit-blocks:
+        description: Fail the gate on high or critical advisories
+        type: boolean
+        default: true
 
 # Read-only token, and never left in .git/config (audit R-64): every job here runs
 # repo code (`pnpm install` lifecycle scripts, the test suites, e2e), and the
@@ -111,7 +116,13 @@ jobs:
             || { echo "::error::index.html does not reference /app/_app/ — the JS/CSS bundles would 404 in production"; exit 1; }
           echo "base-path assertions passed"
       # High-severity dependency advisories fail the gate (audit R16 keeps this in CI).
-      - run: pnpm audit --audit-level high
+      - name: Dependency audit
+        env:
+          BLOCKS: ${{ inputs.audit-blocks }}
+        run: |
+          pnpm audit --audit-level high && exit 0
+          [ "$BLOCKS" = "false" ] || exit 1
+          echo "::warning::pnpm audit found high or critical advisories, see the log"
 
   e2e:
     runs-on: ubuntu-latest

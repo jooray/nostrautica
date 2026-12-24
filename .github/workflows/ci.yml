@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# CI is exactly the release gate (audit R15): guardrails, unit suite, the supported
+# CI is the release gate (audit R15), except that the dependency audit only warns: guardrails, unit suite, the supported
 # e2e orchestrator path, docs build + tests, and the clean-context coordinator Docker
 # build. Reusing one workflow means a PR is checked against the same bar the nsite
 # deploy must clear — no CI-vs-release drift. It runs on the GitHub mirror only, so
@@ -17,3 +17,7 @@ permissions:
 jobs:
   gate:
     uses: ./.github/workflows/release-gate.yml
+    # New advisories appear without any change here, so a push only warns.
+    # A deploy still stops on them.
+    with:
+      audit-blocks: false
