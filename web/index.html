@@ -27,7 +27,7 @@
 <meta name="twitter:image" content="https://nostrautica.cypherpunk.today/assets/og-card.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%236d28d9' d='M50 2c4 38 8 42 46 48-38 6-42 10-46 48-4-38-8-42-46-48 38-6 42-10 46-48Z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/nostr-live.css?v=01b91ae1">
-<link rel="stylesheet" href="assets/style.css?v=40b7b952">
+<link rel="stylesheet" href="assets/style.css?v=cf0d30a2">
 <script>
   /* Applied before paint to avoid a flash of the wrong theme. Light is the
      default; dark only kicks in on an explicit stored choice or when the OS
@@ -111,7 +111,7 @@
       <div class="hero-copy">
         <p class="eyebrow" data-i18n="hero.eyebrow">The networking app for events, in person or online</p>
         <h1 data-i18n-html="hero.title">Chart a course to the people <span class="accent">worth meeting.</span></h1>
-        <p class="lede" data-i18n="hero.subtitle">The networking layer for your event, in person or online. Record a short intro and Nostrautica tells you who's worth meeting, and why, in plain language. Bring your own Nostr key, or get one on the way in; it's the same key you carry from event to event.</p>
+        <p class="lede" data-i18n="hero.subtitle">Record a short intro and Nostrautica tells you in plain language who's worth meeting and why. Works for events in person and online. Bring your own Nostr key, or get one on the way in; you carry the same key from event to event.</p>
         <div class="hero-ctas">
           <a class="btn btn-primary" href="/app" data-i18n="hero.cta_primary">Launch the app</a>
           <a class="btn btn-ghost" href="#how" data-i18n="hero.cta_secondary">See how it works</a>
@@ -140,14 +140,14 @@
         <div class="phone-stack">
           <div class="phone phone-primary">
             <picture>
-              <source class="src-dark" srcset="assets/screenshots/11-people-matches-dark.png" media="(prefers-color-scheme: dark)" width="390" height="844">
-              <img src="assets/screenshots/11-people-matches-light.png" width="390" height="844" fetchpriority="high" decoding="async" alt="Nostrautica's People list for an event: a Good matches band holding Olga Organizer, with the reason 'You should meet them - your interests and goals line up well for this event', above an Everyone else section listing the other attendees.">
+              <source class="src-dark" srcset="assets/screenshots/en/matches-dark.webp" media="(prefers-color-scheme: dark)" width="390" height="844">
+              <img src="assets/screenshots/en/matches-light.webp" width="390" height="844" fetchpriority="high" decoding="async" data-i18n-alt="shots.matches" alt="The People list of an event: strong matches, each with a sentence saying why to meet them.">
             </picture>
           </div>
           <div class="phone phone-secondary">
             <picture>
-              <source class="src-dark" srcset="assets/screenshots/02-event-page-dark.png" media="(prefers-color-scheme: dark)" width="390" height="844">
-              <img src="assets/screenshots/02-event-page-light.png" width="390" height="844" decoding="async" alt="A Nostrautica public event page for Cypherpunk Assembly 2026, with a Join this event button.">
+              <source class="src-dark" srcset="assets/screenshots/en/event-dark.webp" media="(prefers-color-scheme: dark)" width="390" height="844">
+              <img src="assets/screenshots/en/event-light.webp" width="390" height="844" decoding="async" data-i18n-alt="shots.event" alt="The public page of an event, as somebody with the link sees it: when, where and the steps ahead.">
             </picture>
           </div>
         </div>
@@ -159,9 +159,9 @@
   <section class="section-alt">
     <div class="wrap problem-grid">
       <p class="eyebrow" data-i18n="problem.eyebrow">The problem</p>
-      <h2 data-i18n="problem.title">A great room. The wrong conversations.</h2>
+      <h2 data-i18n="problem.title">People who should have met, and didn't.</h2>
       <p data-i18n="problem.body1">You end up talking to whoever's next to you at the coffee machine, while the person who could actually help you sits three tables over. You never meet. Online events fail the opposite way: a wall of usernames, and no idea which handful are worth a message.</p>
-      <p data-i18n="problem.body2">Nostrautica treats networking as the main event, not a hallway accident.</p>
+      <p data-i18n="problem.body2">With Nostrautica you know who to look for before you arrive.</p>
     </div>
   </section>
 
@@ -171,7 +171,7 @@
       <div class="section-head center">
         <p class="eyebrow" data-i18n="how.eyebrow">How it works</p>
         <h2 data-i18n="how.title">A reason to meet.</h2>
-        <p data-i18n="how.lede">Record a short intro, video, audio, or just text. Nostrautica reads it alongside your public Nostr posts and works out who you should talk to, then explains why in a plain sentence, not a score.</p>
+        <p data-i18n="how.lede">Record a short intro as video, audio or text. Nostrautica reads it alongside your public Nostr posts, works out who you should talk to and explains why in a sentence.</p>
       </div>
 
       <div class="steps">
@@ -182,7 +182,7 @@
         </div>
         <div class="step-card">
           <span class="step-num">2</span>
-          <h3 data-i18n="how.step2_title">The coordinator reads the room</h3>
+          <h3 data-i18n="how.step2_title">The coordinator builds your profile</h3>
           <p data-i18n="how.step2_body">Your intro gets transcribed and combined with your public Nostr activity (your posts, your follows, what you're actually about) into a profile only this event can see.</p>
         </div>
         <div class="step-card">
@@ -193,7 +193,7 @@
         <div class="step-card">
           <span class="step-num">4</span>
           <h3 data-i18n="how.step4_title">Walk in with a plan</h3>
-          <p data-i18n="how.step4_body">Your ranked list keeps updating as more people join. Work it at the venue. It's the best icebreaker there is.</p>
+          <p data-i18n="how.step4_body">Your ranked list keeps updating as more people join. Open it at the venue and go find them.</p>
         </div>
       </div>
     </div>
@@ -211,11 +211,11 @@
       <div class="format-grid">
         <div class="format-card">
           <span class="format-tag" data-i18n="formats.standard_tag">Standard</span>
-          <h3 data-i18n="formats.standard_title">A normal conference, sharper</h3>
-          <p data-i18n="formats.standard_body">Keep your speakers, your schedule, your stage. Nostrautica layers on top. Everyone gets recommendations on who to find, whether that's the hallway or the DMs.</p>
+          <h3 data-i18n="formats.standard_title">A normal conference, plus matching</h3>
+          <p data-i18n="formats.standard_body">Keep your speakers, schedule and stage. Nostrautica adds recommendations on who to find, in the hallway or in messages.</p>
           <ul class="talks-points">
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.standard_point1">Works with any agenda you already run</span></li>
-            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.standard_point2">Nostrautica is your conference's app: the schedule, contacts, chats, all of it</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.standard_point2">Schedule, contacts and chats are in the same app</span></li>
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.standard_point3">Talks can feed matching too, if you opt in</span></li>
           </ul>
         </div>
@@ -223,11 +223,11 @@
         <div class="format-card fire">
           <span class="format-tag" data-i18n="formats.fire_tag">Fire, not the podium</span>
           <h3 data-i18n="formats.fire_title">Prerecorded talks, live everything else</h3>
-          <p data-i18n="formats.fire_body">Speakers record ahead of time and everyone watches before they arrive. That frees the whole venue, the whole day, for the conversations your matches actually pointed you toward.</p>
+          <p data-i18n="formats.fire_body">Speakers record ahead of time and everyone watches before they arrive. The venue and the whole day are then free for conversations with your matches.</p>
           <ul class="talks-points">
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.fire_point1">You don't have to build a stage or raise an AV budget</span></li>
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.fire_point2">Talks can feed matching too, if you opt in</span></li>
-            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.fire_point3">The room becomes the main event</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="formats.fire_point3">The whole venue is free for conversations</span></li>
           </ul>
         </div>
       </div>
@@ -241,7 +241,7 @@
       <div class="feature-split-copy">
         <p class="eyebrow" data-i18n="attendees.eyebrow">For attendees</p>
         <h2 data-i18n="attendees.title">Show up already knowing who to find.</h2>
-        <p data-i18n="attendees.intro">Just a display name to start: no email, no password, no crypto homework. Already on Nostr? Sign in with your signer or secret key and skip the setup. New to it? You leave with a real identity that's yours to keep.</p>
+        <p data-i18n="attendees.intro">A display name is enough to start; we don't ask for an e-mail or a password. Already on Nostr? Sign in with your signer or secret key and skip the setup. If you're new to it, you leave with an identity that's yours to keep.</p>
         <ul class="feature-list">
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="attendees.f1">Record your intro in whatever language you're comfortable in</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="attendees.f2">Get a ranked, reasoned list of people to meet</span></li>
@@ -255,18 +255,18 @@
       <div class="feature-split-visual mock-cluster">
         <div class="phone phone-primary">
           <picture>
-            <source class="src-dark" srcset="assets/screenshots/08-attendees-dark.png" media="(prefers-color-scheme: dark)" width="390" height="844">
-            <img src="assets/screenshots/08-attendees-light.png" width="390" height="844" loading="lazy" decoding="async" alt="Nostrautica People tab, listing attendees with a search box and filters like Want to meet and Following.">
+            <source class="src-dark" srcset="assets/screenshots/en/person-dark.webp" media="(prefers-color-scheme: dark)" width="390" height="844">
+            <img src="assets/screenshots/en/person-light.webp" width="390" height="844" loading="lazy" decoding="async" data-i18n-alt="shots.person" alt="One person's page: why the two of you match and suggested opening messages.">
           </picture>
         </div>
         <div class="phone phone-secondary">
           <picture>
-            <source class="src-dark" srcset="assets/screenshots/13-me-dark.png" media="(prefers-color-scheme: dark)" width="390" height="844">
-            <img src="assets/screenshots/13-me-light.png" width="390" height="844" loading="lazy" decoding="async" alt="A Nostrautica profile screen showing the user's public Nostr npub and a Copy my secret key button.">
+            <source class="src-dark" srcset="assets/screenshots/en/me-dark.webp" media="(prefers-color-scheme: dark)" width="390" height="844">
+            <img src="assets/screenshots/en/me-light.webp" width="390" height="844" loading="lazy" decoding="async" data-i18n-alt="shots.me" alt="The profile page with your public Nostr handle and a button to back up your secret key.">
           </picture>
         </div>
         <div class="phone-caption">
-          <strong data-i18n="attendees.caption">The People tab: search, filter, everyone's skills at a glance.</strong>
+          <strong data-i18n="attendees.caption">Open a person: why to meet them, and how to start the conversation.</strong>
         </div>
       </div>
     </div>
@@ -278,7 +278,7 @@
       <div class="feature-split-copy">
         <p class="eyebrow" data-i18n="organizers.eyebrow">For organizers</p>
         <h2 data-i18n="organizers.title">Run the whole thing from your phone.</h2>
-        <p data-i18n="organizers.intro">Create an event, open the door, and let the coordinator handle the matching. There's no application server to babysit. The app talks straight to Nostr relays and Blossom. AI matching and group chat run on an optional headless coordinator daemon you spin up only when you want them.</p>
+        <p data-i18n="organizers.intro">Create an event, open the door, and let the coordinator handle the matching. You don't need an application server: the app talks straight to Nostr relays and Blossom. AI matching and group chat run on an optional coordinator daemon, which you start only if you want them.</p>
         <ul class="feature-list">
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="organizers.f1">Manual approval, invite codes, or both: your call</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span data-i18n="organizers.f2">Attach an AI coordinator for matchmaking, or run without one</span></li>
@@ -293,14 +293,14 @@
       <div class="feature-split-visual mock-cluster">
         <div class="phone phone-primary">
           <picture>
-            <source class="src-dark" srcset="assets/screenshots/03-admin-empty-dark.png" media="(prefers-color-scheme: dark)" width="390" height="844">
-            <img src="assets/screenshots/03-admin-empty-light.png" width="390" height="844" loading="lazy" decoding="async" alt="Nostrautica organizer admin screen, with join requests at the top and event posts below.">
+            <source class="src-dark" srcset="assets/screenshots/en/requests-dark.webp" media="(prefers-color-scheme: dark)" width="390" height="844">
+            <img src="assets/screenshots/en/requests-light.webp" width="390" height="844" loading="lazy" decoding="async" data-i18n-alt="shots.requests" alt="The organizer's screen with two people waiting to be approved.">
           </picture>
         </div>
         <div class="phone phone-secondary">
           <picture>
-            <source class="src-dark" srcset="assets/screenshots/05-coordinator-dark.png" media="(prefers-color-scheme: dark)" width="390" height="844">
-            <img src="assets/screenshots/05-coordinator-light.png" width="390" height="844" loading="lazy" decoding="async" alt="AI coordinator attached and matchmaking active, shown in the organizer admin screen.">
+            <source class="src-dark" srcset="assets/screenshots/en/coordinator-dark.webp" media="(prefers-color-scheme: dark)" width="390" height="844">
+            <img src="assets/screenshots/en/coordinator-light.webp" width="390" height="844" loading="lazy" decoding="async" data-i18n-alt="shots.coordinator" alt="Event settings with an AI coordinator attached and matchmaking on.">
           </picture>
         </div>
       </div>
@@ -312,16 +312,16 @@
     <div class="wrap sov-layout">
       <div class="sov-copy">
         <p class="eyebrow" data-i18n="sovereignty.eyebrow">Own the aftermath</p>
-        <h2 data-i18n="sovereignty.title">Registering isn't a sign-up. It's an identity.</h2>
-        <p data-i18n="sovereignty.body1">The first time you join, Nostrautica sets up a real Nostr keypair for you, or you sign in with the Nostr key you already have. It's the same kind Primal, Amethyst, Damus, and Yakihonne use, and the same identity every time: this event, the next, any Nostr app, never a fresh login per event. Your profile, your follows, the people you met: none of it lives in a database Nostrautica controls, because there isn't one. The exception is the coordinator an organizer picks for matching: it keeps its own copy of that event's content, as the privacy section below explains.</p>
-        <p data-i18n="sovereignty.body2">Paste your key into any of those apps afterward and you're already there: already following the people you met, already posting to the same network.</p>
+        <h2 data-i18n="sovereignty.title">Your event sign-in is a Nostr identity.</h2>
+        <p data-i18n="sovereignty.body1">The first time you join, Nostrautica sets up a Nostr keypair for you, or you sign in with the Nostr key you already have. Primal, Amethyst, Damus and Yakihonne use the same kind, and it works at the next event and in any Nostr app. Nostrautica has no database with your profile, your follows or the people you met. The exception is the coordinator an organizer picks for matching: it keeps its own copy of that event's content, as the privacy section below explains.</p>
+        <p data-i18n="sovereignty.body2">Paste your key into any of those apps afterward and you'll find the people you met already in your follows.</p>
       </div>
 
       <div class="principles">
         <div class="principle">
           <span class="glyph">01</span>
           <h4 data-i18n="sovereignty.p1_title">Nostr-native</h4>
-          <p data-i18n="sovereignty.p1_body">Your shared data lives in Nostr events. Only device-local operational state stays on your phone. Nothing proprietary underneath.</p>
+          <p data-i18n="sovereignty.p1_body">What you share is stored in Nostr events, an open format. Only the app's own working data stays on your phone.</p>
         </div>
         <div class="principle">
           <span class="glyph">02</span>
@@ -330,8 +330,8 @@
         </div>
         <div class="principle">
           <span class="glyph">03</span>
-          <h4 data-i18n="sovereignty.p3_title">One honest exception</h4>
-          <p data-i18n="sovereignty.p3_body">The AI coordinator can read event content, because it has to in order to transcribe your intro. It's operator-chosen infrastructure, and the app always names exactly whose.</p>
+          <h4 data-i18n="sovereignty.p3_title">The coordinator is the exception</h4>
+          <p data-i18n="sovereignty.p3_body">The AI coordinator has to read event content to transcribe your intro. The organizer chooses it, and the app tells you whose it is.</p>
         </div>
         <div class="principle">
           <span class="glyph">04</span>
@@ -347,8 +347,8 @@
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow" data-i18n="privacy.eyebrow">Privacy, by tier</p>
-        <h2 data-i18n="privacy.title">Not everything is encrypted the same way. On purpose.</h2>
-        <p data-i18n="privacy.intro">Some of what you share is meant to be public. Some is meant for the room. Some is meant only for you. Nostrautica keeps them apart instead of pretending one setting fits all.</p>
+        <h2 data-i18n="privacy.title">Who can read what</h2>
+        <p data-i18n="privacy.intro">Some of what you share is public, some is only for people at the event, and some only for you. Nostrautica encrypts each part accordingly.</p>
       </div>
 
       <div class="tier-grid">
@@ -360,7 +360,7 @@
         <div class="tier-card">
           <span class="tier-name" data-i18n="privacy.row2_tier">Event-encrypted</span>
           <p data-i18n="privacy.row2_desc">Intro videos, the roster, the directory</p>
-          <span class="tier-who" data-i18n="privacy.row2_who">Approved attendees only</span>
+          <span class="tier-who" data-i18n="privacy.row2_who">Approved attendees, plus the matching service</span>
         </div>
         <div class="tier-card">
           <span class="tier-name" data-i18n="privacy.row3_tier">Pair-encrypted</span>
@@ -374,7 +374,7 @@
         </div>
       </div>
 
-      <p class="privacy-note" data-i18n="privacy.note">The coordinator can read event-tier content and, because it computes your matches, it also knows your match reasoning, because it has to in order to transcribe intros and pair people. It also runs the event's group chat as a member of the room, so it can read that too. It's infrastructure the organizer chose, the app names it plainly before you record a word, and none of it is ever made public.</p>
+      <p class="privacy-note" data-i18n="privacy.note">The coordinator transcribes intros and pairs people, so it can read event-tier content, your matches and the reasons for them. It also runs the event's group chat as a member of the room and can read that too. The organizer chooses the coordinator, the app names it before you record anything, and none of this is made public.</p>
     </div>
   </section>
 
@@ -435,7 +435,7 @@
   <section class="final-cta">
     <div class="wrap">
       <h2 data-i18n="cta.title">Set a course.</h2>
-      <p data-i18n="cta.subtitle">Whether you're running the event or walking into one, the next conversation that matters is one intro video away.</p>
+      <p data-i18n="cta.subtitle">Create an event of your own, or join one with the invite you got.</p>
       <div class="hero-ctas">
         <a class="btn btn-primary" href="/app/#/create" data-i18n="cta.primary">Create an event</a>
         <a class="btn btn-ghost" href="/app" data-i18n="cta.secondary">Join with an invite</a>
@@ -454,7 +454,7 @@
           <img class="logo-mark img-light" src="assets/nostrautica-logo-light.svg" alt="" aria-hidden="true">
           Nostrautica
         </a>
-        <p data-i18n="footer.tagline">A Nostr-native event app built for the people in the room, not the platform around it.</p>
+        <p data-i18n="footer.tagline">A Nostr event app that helps people at an event find each other.</p>
       </div>
 
       <div class="footer-col">
@@ -483,13 +483,13 @@
       <span data-i18n="footer.rights">Free and open source, MIT licensed.</span>
       <a href="https://github.com/jooray/nostrautica" data-i18n="footer.source" target="_blank" rel="noopener">Source on GitHub</a>
       <a href="https://hackyourself.io/support/s/nostrautica?ref=web" data-i18n="footer.support" target="_blank" rel="noopener">Support the project</a>
-      <span data-i18n="footer.made">Built on Nostr. No accounts to create, no permission required.</span>
+      <span data-i18n="footer.made">Built on Nostr.</span>
     </div>
   </div>
 </footer>
 
-<script src="assets/i18n.js?v=93ff9538"></script>
-<script src="assets/app.js?v=3845cfa8"></script>
+<script src="assets/i18n.js?v=242d1561"></script>
+<script src="assets/app.js?v=e653501d"></script>
 <script src="assets/nostr-live.js?v=4640f4e6" defer></script>
 <script src="assets/news.js?v=9c25bdec" defer></script>
 </body>

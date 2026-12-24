@@ -1,10 +1,7 @@
 # Nostrautica: Leitfaden für Teilnehmende
 
-Jemand hat dich zu einem Event eingeladen, das auf Nostrautica läuft. So
-funktioniert das: du nimmst ein kurzes Video auf, in dem du dich vorstellst,
-und noch bevor das Event beginnt, sagt dir die App **genau, wen du dort
-unbedingt treffen solltest, und warum**. Schluss mit dem Hoffen, am
-Kaffeeautomaten zufällig die richtige Person zu treffen.
+Jemand hat dich zu einem Event eingeladen, das auf Nostrautica läuft. Du nimmst ein kurzes Video auf, in dem du dich vorstellst,
+und noch bevor das Event beginnt, sagt dir die App **wen du dort treffen solltest und warum**.
 
 Fünf Minuten Aufwand, alles auf deinem Handy.
 
@@ -68,7 +65,7 @@ sollen:
   andere sehen sollen, dass du dabei bist. Lass sie deaktiviert, wenn deine
   Teilnahme innerhalb des Events bleiben soll.
 
-Keine E-Mail, kein Passwort, keine Registrierung. Tippst du auf **Identität
+Du brauchst weder E-Mail noch Passwort. Tippst du auf **Identität
 erstellen & beitreten**, erstellt dir die App auf der Stelle eine portable
 Identität (mehr dazu ganz am Ende: ein netter Bonus obendrauf).
 

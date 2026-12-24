@@ -1,6 +1,6 @@
 {
   "name": "@nostrautica/coordinator",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "Nostrautica coordinator — headless Nostr client: STT, AI profiles, matchmaking.",
   "license": "MIT",
   "type": "module",
@@ -25,13 +25,13 @@
     "nostr-tools": "^2.25.2",
     "smol-toml": "^1.9.1",
     "undici": "^7.30.5",
-    "ws": "^8.23.1",
-    "zod": "^3.24.1"
+    "ws": "^8.23.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/ws": "^8.18.2",
-    "typescript": "^5.7.2",
-    "vitest": "^3.2.4"
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.12"
   }
 }

@@ -38,6 +38,7 @@ vi.mock("$lib/stores/visitor-preview.svelte.js", () => ({
 }));
 
 import { eventShell } from "./event-shell.svelte.js";
+import { session } from "$lib/signer/session.svelte.js";
 import { coordinateToNaddr } from "@nostrautica/protocol";
 
 const COORD = `31923:${"b".repeat(64)}:lunarpunk`;
@@ -102,6 +103,80 @@ describe("eventShell.sync — the role never waits on a relay", () => {
     await vi.waitFor(() =>
       expect(mocks.cacheSet).toHaveBeenCalledWith(`role:${COORD}`, "attendee", expect.any(Number)),
     );
+  });
+
+  /** `isApproved` and `loadEventKeys` read the SAME record, so the stubs share one. */
+  function keystore() {
+    const store: { keys?: { role: string } } = {};
+    mocks.loadEventKeys.mockImplementation(async () => store.keys);
+    mocks.isApproved.mockImplementation(async () => !!store.keys);
+    return store;
+  }
+  const signedIn = session as { signer: unknown };
+
+  it("counts a key that arrived while the organizer-key lookup was asking relays", async () => {
+    // A device without this event's key: the page's own grant scan stores it while
+    // the lookup below is still out. "Visitor" used to be resolved, and cached,
+    // from the answer read before the wait.
+    const store = keystore();
+    signedIn.signer = {};
+    mocks.recoverEventKeys.mockImplementation(async () => {
+      store.keys = { role: "attendee" };
+    });
+    try {
+      void eventShell.sync(NADDR);
+      await vi.waitFor(() => expect(mocks.cacheSet).toHaveBeenCalled());
+      expect(eventShell.role).toBe("attendee");
+      expect(mocks.cacheSet).toHaveBeenCalledWith(`role:${COORD}`, "attendee", expect.any(Number));
+    } finally {
+      signedIn.signer = null;
+    }
+  });
+
+  it("notices the key during and after that lookup, without a navigation", async () => {
+    vi.useFakeTimers();
+    const store = keystore();
+    signedIn.signer = {};
+    mocks.recoverEventKeys.mockImplementation(neverResolves);
+    try {
+      void eventShell.sync(NADDR);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(eventShell.role).toBe("visitor");
+      store.keys = { role: "attendee" };
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(eventShell.role).toBe("attendee");
+
+      // The same when the lookup came back empty and the key landed later.
+      store.keys = undefined;
+      mocks.recoverEventKeys.mockResolvedValue(undefined);
+      void eventShell.sync(NADDR);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(eventShell.role).toBe("visitor");
+      store.keys = { role: "attendee" };
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(eventShell.role).toBe("attendee");
+    } finally {
+      signedIn.signer = null;
+      vi.useRealTimers();
+      await eventShell.sync(undefined);
+    }
+  });
+
+  it("does not demote a remembered organizer while that lookup runs", async () => {
+    vi.useFakeTimers();
+    keystore();
+    signedIn.signer = {};
+    mocks.recoverEventKeys.mockImplementation(neverResolves);
+    mocks.cacheGet.mockReturnValue({ at: 1, data: "organizer" });
+    try {
+      void eventShell.sync(NADDR);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(eventShell.role).toBe("organizer");
+    } finally {
+      signedIn.signer = null;
+      vi.useRealTimers();
+      await eventShell.sync(undefined);
+    }
   });
 
   it("does not throw on an undecodable address", async () => {

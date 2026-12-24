@@ -754,7 +754,7 @@ una combinación de correspondencia: se abre directo en Excel, Google Sheets,
 o lo que ya uses. La lista simple de enlaces está ahí sobre todo para quienes
 resuelven su propio envío con un script.
 
-### Una advertencia honesta
+### Cuándo "sin usar" no es cierto
 
 "Usado" solo cuenta hacia adelante: una vez que la aplicación ve un código
 como usado, queda marcado así para siempre. Pero "sin usar" es una señal más

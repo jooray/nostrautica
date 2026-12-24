@@ -255,7 +255,7 @@
         if (!aiFieldsEdited()) loadFromEntry(entry);
       }
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = e;
     } finally {
       loading = false;
     }

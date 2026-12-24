@@ -23,7 +23,7 @@ import { promptRevision } from "../pipeline/prompt-revision.js";
  * skipped), so the item shape is intentionally loose here.
  */
 const batchScoreResponseSchema = z
-  .object({ matches: z.array(z.record(z.unknown())).optional() })
+  .object({ matches: z.array(z.record(z.string(), z.unknown())).optional() })
   .passthrough();
 
 /** A fully-scored pair, both directions at once (legacy pairwise rows / tests). */

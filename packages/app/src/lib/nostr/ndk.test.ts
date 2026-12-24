@@ -17,7 +17,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // from the Dexie cache came back with no `sig` at all, so `onlyVerified()`
 // rejected it and `loadEventContext` threw "Event config (31600) not found"
 // even for the organizer's own just-created event.
-const { DexieMock } = vi.hoisted(() => ({ DexieMock: vi.fn().mockImplementation(() => ({})) }));
+// A `function`, not an arrow: Vitest 4 calls the implementation with `new`.
+const { DexieMock } = vi.hoisted(() => ({
+  DexieMock: vi.fn(function (..._args: unknown[]) {
+    return {};
+  }),
+}));
 vi.mock("@nostr-dev-kit/cache-dexie", () => ({ default: DexieMock }));
 
 // streamEvents (audit APPK-1 self-heal, see stream.test.ts) now verifies every

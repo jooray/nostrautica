@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  BadEventLinkError,
   isBenignRelayError,
   categorizeError,
   errorDetail,
@@ -123,5 +124,13 @@ describe("isStaleChunkError (post-deploy missing chunk)", () => {
     ]) {
       expect(isStaleChunkError(new Error(m)), m).toBe(false);
     }
+  });
+});
+
+describe("a link that does not decode", () => {
+  it("is its own category, online or not: no relay was asked, so none can be blamed", () => {
+    const e = new BadEventLinkError("This event link looks invalid.");
+    expect(categorizeError(e, { online: true })).toBe("badLink");
+    expect(categorizeError(e, { online: false })).toBe("badLink");
   });
 });

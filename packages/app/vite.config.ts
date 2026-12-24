@@ -1,6 +1,8 @@
-import { sveltekit } from "@sveltejs/kit/vite";
-import { SvelteKitPWA } from "@vite-pwa/sveltekit";
+import adapter from "@sveltejs/adapter-static";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
+import { withPwa } from "@vite-pwa/sveltekit";
 import { defineConfig } from "vitest/config";
+import type { Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { computeReleaseManifest } from "../../scripts/release-manifest.mjs";
@@ -10,7 +12,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // computed once at build. `swRevision` is deterministic and unique per commit, so
 // it drives a reproducible service-worker revision (below) instead of the old
 // Date.now().
-const releaseManifest = computeReleaseManifest({ repoRoot, basePath: process.env.BASE_PATH || "" });
+const basePath = (process.env.BASE_PATH || "") as "" | `/${string}`;
+const releaseManifest = computeReleaseManifest({ repoRoot, basePath });
+const shellUrl = basePath + "/index.html";
 if (releaseManifest.gitSha === "unknown") {
   // Not fatal: swRevision falls back to the build time, so installed PWAs still
   // update. But the artifact cannot be tied to a commit, and the same source
@@ -21,18 +25,63 @@ if (releaseManifest.gitSha === "unknown") {
   );
 }
 
+/**
+ * Leave the lazy pages out of the server build. It exists only to render the empty
+ * shell (`ssr = false`), but SvelteKit 3 links the CSS of every page it finds there
+ * into index.html, ahead of the global sheet: each first visit would download all
+ * of it, and rules of equal weight would resolve in another order than they do
+ * when a page brings its own CSS along. pwa-manifest.test.ts pins the result.
+ */
+const lazyPagesOutOfTheShell: Plugin = {
+  name: "nostrautica:lazy-pages-out-of-the-shell",
+  apply: "build",
+  enforce: "pre",
+  applyToEnvironment: (env) => env.name === "ssr",
+  load: (id) => (/\/src\/lib\/pages\/[^/?]+\.svelte$/.test(id) ? "" : null),
+};
+
 export default defineConfig({
   define: {
     __RELEASE_MANIFEST__: JSON.stringify(releaseManifest),
   },
+  build: {
+    // Vite 7's default, written down: Vite 8 moved its own up (Chrome 111,
+    // Firefox 114, Safari 16.4), and a dependency update must not decide which
+    // browsers the app supports. Raise it on purpose.
+    target: ["chrome107", "edge107", "firefox104", "safari16"],
+  },
+  resolve: {
+    // SvelteKit 3 no longer defines `$lib`. The matching `paths` are in tsconfig.json.
+    alias: { $lib: resolve(repoRoot, "packages/app/src/lib") },
+  },
   plugins: [
-    sveltekit(),
+    lazyPagesOutOfTheShell,
+    withPwa({
+      preprocess: vitePreprocess(),
+      // Static-only output with a single SPA fallback (spec §10.1). Hash routing
+      // means every deep link resolves inside this one fallback page — which is
+      // exactly what nsite's 404-status fallback requires.
+      adapter: adapter({
+        fallback: "index.html",
+        precompress: false,
+        strict: false,
+      }),
+      // No server routes; everything is client-side hash routing.
+      prerender: { entries: [] },
+      // Deep links like /#/e/... never hit the server; a single fallback covers all.
+      // BASE_PATH lets the same artifact serve from a subdirectory (e.g.
+      // https://host/app/) — assets resolve under that prefix.
+      paths: { base: basePath, relative: true },
+      // Off, as it was before SvelteKit 3 turned hourly polling on: lib/pwa.ts
+      // owns update checks, and nothing here reads SvelteKit's own flag.
+      version: { pollInterval: 0 },
+    },
     // Never stuck on an old version (spec §10.2): autoUpdate sets skipWaiting +
     // clientsClaim; cleanupOutdatedCaches drops stale precaches. The periodic
     // + visibilitychange update checks are wired in the client registration.
-    SvelteKitPWA({
+    {
       registerType: "autoUpdate",
-      workbox: {
+      generateSW: {
         cleanupOutdatedCaches: true,
         // Precache only the shell + static assets, NOT every JS/CSS chunk (audit
         // §7.4.2). The old glob precached all 30+ content-hashed route chunks
@@ -50,6 +99,9 @@ export default defineConfig({
         // static shell assets here is what actually keeps the route JS/CSS OUT of
         // the precache. Those are runtime-cached by the rule below.
         globPatterns: ["client/**/*.{ico,png,svg,webmanifest,woff2}"],
+        // The plugin adds a `prerendered/**` pattern of its own, which matches
+        // nothing here. The exact precache list is pinned in pwa-manifest.test.ts.
+        globStrict: false,
         runtimeCaching: [
           {
             // Content-hashed app chunks — safe to cache-first (immutable URLs).
@@ -82,19 +134,34 @@ export default defineConfig({
         // unknown deep paths with a 404 (which a precache fetch would reject),
         // and "<base>/" directory-indexing isn't guaranteed. The per-build
         // `revision` refreshes the shell on deploy (drives auto-update).
-        navigateFallback: (process.env.BASE_PATH || "") + "/index.html",
-        additionalManifestEntries: [
-          {
-            url: (process.env.BASE_PATH || "") + "/index.html",
-            // Reproducible per commit (§13.9): the same commit + BASE_PATH builds
-            // the same revision, and every commit changes it. Replaces the old
-            // `${pkg.version}-${Date.now()}`, which changed on every rebuild.
-            // `swRevision`, not `releaseId`: on a tagged commit the latter is
-            // the bare tag name, which a re-cut release would share (SB-52).
-            revision: releaseManifest.swRevision,
-          },
+        navigateFallback: shellUrl,
+        // Ours, not the plugin's default: that one runs after the shell entry is
+        // added and rewrites every `*/index.html` to its directory, so the
+        // fallback above would name a URL that is not precached and the worker
+        // would throw while loading. All we need is the `client/` prefix gone.
+        manifestTransforms: [
+          (entries) => ({
+            manifest: entries
+              .filter((e) => e.url.startsWith("client/") || e.url === shellUrl)
+              .map((e) => ({ ...e, url: e.url.replace(/^client\//, "") })),
+          }),
         ],
       },
+      additionalManifestEntries: [
+        {
+          url: shellUrl,
+          // Reproducible per commit (§13.9): the same commit + BASE_PATH builds
+          // the same revision, and every commit changes it. Replaces the old
+          // `${pkg.version}-${Date.now()}`, which changed on every rebuild.
+          // `swRevision`, not `releaseId`: on a tagged commit the latter is
+          // the bare tag name, which a re-cut release would share (SB-52).
+          revision: releaseManifest.swRevision,
+        },
+      ],
+      // Open tabs read the served sw.js for `index.html",revision:"..."`
+      // (pwa/update-health.ts) and refuse to update when it does not match. The
+      // minifier writes strings in backticks, which does not match.
+      minify: false,
       manifest: {
         name: "Nostrautica",
         short_name: "Nostrautica",

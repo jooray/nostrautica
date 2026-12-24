@@ -649,7 +649,7 @@ mail-merge: open it straight in Excel, Google Sheets, or whatever you
 already use. The plain list of links is there mainly for people who script
 their own mailing instead.
 
-### One honest caveat
+### What "unused" can miss
 
 "Used" only ever counts up: once the app has seen a code used, it stays
 marked used, permanently. But "unused" is a softer signal than it looks. For an event that finished a while back, or if you simply haven't opened the

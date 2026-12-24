@@ -158,7 +158,7 @@ export const messages = {
     "home.how.title": "How it works",
     "home.how.record": "Record a short intro video (and optionally a talk).",
     "home.how.matched": "Get matched with people whose skills complement yours.",
-    "home.how.encrypted": "Everything's encrypted to the event's attendees.",
+    "home.how.encrypted": "Intros and the attendee list are encrypted. Besides the attendees, only the event's matching service and the AI it uses can read them.",
     "home.how.portable": "Leave with a real, portable Nostr profile.",
     "home.placeholderEvent": "Event",
 
@@ -2025,7 +2025,7 @@ export const messages = {
     "home.how.title": "Ako to funguje",
     "home.how.record": "Nahrajte krátke predstavovacie video (a voliteľne aj prednášku).",
     "home.how.matched": "Spojíme vás s ľuďmi, ktorých zručnosti dopĺňajú tie vaše.",
-    "home.how.encrypted": "Všetko je zašifrované pre účastníkov podujatia.",
+    "home.how.encrypted": "Predstavenia a zoznam účastníkov sú šifrované. Okrem účastníkov ich prečíta len párovacia služba podujatia a AI, ktorú používa.",
     "home.how.portable": "Odídete so skutočným, prenosným profilom na Nostri.",
     "home.placeholderEvent": "Podujatie",
 
@@ -3870,7 +3870,7 @@ export const messages = {
     "home.how.title": "Jak to funguje",
     "home.how.record": "Nahrajte krátké představovací video (a volitelně i přednášku).",
     "home.how.matched": "Propojíme vás s lidmi, jejichž dovednosti doplňují ty vaše.",
-    "home.how.encrypted": "Vše je zašifrováno pro účastníky akce.",
+    "home.how.encrypted": "Představení a seznam účastníků jsou šifrované. Kromě účastníků je přečte jen párovací služba akce a AI, kterou používá.",
     "home.how.portable": "Odejdete se skutečným, přenosným profilem na Nostru.",
     "home.placeholderEvent": "Akce",
 
@@ -5731,7 +5731,7 @@ export const messages = {
     "home.how.title": "So funktioniert es",
     "home.how.record": "Nimm ein kurzes Intro-Video auf (und optional einen Talk).",
     "home.how.matched": "Werde mit Leuten gematcht, deren Fähigkeiten deine ergänzen.",
-    "home.how.encrypted": "Alles ist für die Teilnehmenden des Events verschlüsselt.",
+    "home.how.encrypted": "Intros und Teilnehmerliste sind verschlüsselt. Außer den Teilnehmenden können sie nur der Matching-Dienst des Events und die KI lesen, die er nutzt.",
     "home.how.portable": "Nimm ein echtes, portables Nostr-Profil mit.",
     "home.placeholderEvent": "Event",
 
@@ -7569,7 +7569,7 @@ export const messages = {
     "home.how.title": "Cómo funciona",
     "home.how.record": "Graba un video de presentación breve (y, si quieres, una charla).",
     "home.how.matched": "Recibe coincidencias con personas cuyas habilidades complementan las tuyas.",
-    "home.how.encrypted": "Todo está cifrado para los asistentes del evento.",
+    "home.how.encrypted": "Las presentaciones y la lista de asistentes van cifradas. Además de los asistentes, solo pueden leerlas el servicio de emparejamiento del evento y la IA que utiliza.",
     "home.how.portable": "Vete con un perfil de Nostr real y portátil.",
     "home.placeholderEvent": "Evento",
 

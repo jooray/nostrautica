@@ -83,6 +83,16 @@ describe.runIf(hasBuild)("PWA manifest artifact (audit U6) — built output", ()
     expect(base(manifestHref!)).toBe(base(faviconHref!));
   });
 
+  it("the shell links only the CSS every page needs, the global sheet last", () => {
+    const sheets = [...index.matchAll(/<link href="([^"]+\.css)" rel="stylesheet"/g)].map((m) => m[1]!);
+    const names = sheets.map((s) => s.replace(/^.*\/([^/.]+)\.[^/]+$/, "$1"));
+    expect(names.at(-1)).toBe("0"); // the root layout's: app.css
+    const lazy = [...read("src/lib/router/route-modules.ts").matchAll(/pages\/(\w+)\.svelte/g)].map((m) => m[1]!);
+    expect(lazy.length).toBeGreaterThan(10);
+    expect(names.filter((n) => lazy.includes(n))).toEqual([]);
+    expect(names.length, names.join(" ")).toBeLessThanOrEqual(4);
+  });
+
   it("the built manifest has scope, start_url, and icons that exist on disk", () => {
     const manifest = JSON.parse(read("build/manifest.webmanifest")) as {
       start_url?: string;
@@ -104,11 +114,48 @@ describe.runIf(hasBuild)("PWA manifest artifact (audit U6) — built output", ()
     expect(sw).toMatch(/NavigationRoute/);
   });
 
+  it("precaches the exact URL the navigation fallback asks for, and no route code", () => {
+    // A fallback that is not precached throws while the worker loads, which
+    // kills the whole worker (production, 2026-07-17).
+    const sw = read("build/sw.js");
+    const fallback = sw.match(/createHandlerBoundToURL\)?\("([^"]+)"/)?.[1];
+    expect(fallback).toMatch(/^(\/app)?\/index\.html$/);
+    const precached = [...sw.matchAll(/"?url"?:\s*"([^"]+)"/g)].map((m) => m[1]!);
+    expect(precached.sort()).toEqual(
+      [
+        fallback!,
+        "apple-touch-icon.png",
+        "favicon.svg",
+        "icon-192.png",
+        "icon-512-maskable.png",
+        "icon-512.png",
+        "manifest.webmanifest",
+      ].sort(),
+    );
+  });
+
+  it("names its release in the exact text installed clients look for", () => {
+    // An open tab reads the served sw.js with this regex (servedRevision in
+    // pwa/update-health.ts) BEFORE it calls registration.update(), and treats
+    // "no match" as "not a service worker". A minifier that writes the same entry
+    // as `index.html` in backticks would therefore strand every open tab on its
+    // old build. The regex is copied, not imported: it is the one that has already
+    // shipped, so loosening ours must not loosen this.
+    const shipped = /index\.html"\s*,\s*"?revision"?\s*:\s*"([^"]+)"/;
+    expect(read("build/sw.js").match(shipped)?.[1]).toBeTruthy();
+  });
+
+  it("updates without asking: the worker skips waiting and claims open tabs", () => {
+    const sw = read("build/sw.js");
+    expect(sw).toMatch(/skipWaiting\(\)/);
+    expect(sw).toMatch(/clientsClaim\(\)/);
+  });
+
   it("the immutable-chunk route is same-origin and never caches opaque responses (R-40)", () => {
     const sw = read("build/sw.js");
-    const route = sw.match(/registerRoute\(\(\{[^}]*\}\)=>[^,]*_app\/immutable[^)]*\)/)?.[0] ?? "";
+    const route = sw.match(/registerRoute\(\(\{[^}]*\}\)\s*=>[^,]*_app\/immutable[^)]*\)/)?.[0] ?? "";
     expect(route, "no /_app/immutable/ route in sw.js").toMatch(/sameOrigin/);
-    expect(sw).not.toMatch(/statuses:\[0,200\]/);
+    expect(sw).not.toMatch(/statuses:\s*\[\s*0\s*,\s*200/);
   });
 });
 

@@ -55,8 +55,9 @@ test("a join deep link with no reachable relay ends in a retryable error, not a 
   page,
 }) => {
   test.setTimeout(45_000);
+  // A link that decodes: one that does not is told so at once, with nothing to retry.
   await page.goto(
-    "/#/e/naddr1qqrxw6t5wd68yatcv4ex2mrp0yhxxmmdqgsx7arwsxvvdxvxpjrgnkjqu4rcs0v3rvkq6c9j5xk0aehz7uz2q0grqsqqqa28dhzjuf/join",
+    "/#/e/naddr1qvzqqqrm0spzqamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhqqgkumedwfjkccte945xzuedw35xjuceu46q3/join",
   );
   // It does start out loading — the guard is a backstop, not a replacement.
   await expect(page.getByText(/loading event/i)).toBeVisible();

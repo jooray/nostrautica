@@ -1,33 +1,31 @@
 # Elevator Pitch
 
-Conferences are great at putting interesting people in the same room, and terrible at helping them actually find each other. You end up chatting with whoever's next to you at the coffee machine, while the person who could be your ideal co-founder, collaborator, or bandmate is three tables away and you never find out.
+Conferences put interesting people in the same room but rarely help them find each other. You end up chatting with whoever's next to you at the coffee machine, while the person who could be your ideal co-founder, collaborator, or bandmate is three tables away and you never find out.
 
-This app fixes that by treating networking as the main event, not an afterthought.
+Nostrautica tells each attendee who to look for.
 
 ## How it works
 
-Signing up is fast and painless, no crypto jargon required to get started, even though under the hood accounts run on an open, decentralized identity system (Nostr) for anyone who wants full ownership of their login.
+You start with a display name. The account behind it is an identity on Nostr, an open and decentralized network, so the login belongs to you.
 
-Once in, each attendee records a short intro video about themselves and, optionally, a pre-recorded talk about what they're working on. That's actually one of the event formats this app is built around: instead of sitting through live stage talks, everyone watches the pre-recorded talks ahead of time and shows up ready for real conversations instead of slides.
+Once in, each attendee records a short intro video about themselves and, optionally, a pre-recorded talk about what they're working on. Pre-recorded talks make a different event format possible: everyone watches them ahead of time and the event itself is left for conversations. A conference with live talks works too.
 
 ## The matchmaking
 
-This is the core idea: the app doesn't just list who's attending, it tells you who you should meet.
+Intro videos and talks are transcribed and analyzed to build a picture of each attendee: their interests, skills, and what they're working on. At smaller events the system scores every pair; at larger events it scores selected likely and deliberately varied candidates. It looks at how similar two people are and at how well they'd complement each other: a cryptographer, a programmer and a designer at a cypherpunk event, or a drummer, bassist and singer at a music gathering. Every match comes with a plain-language explanation of why the two of you should talk. As more people join, matches are recalculated.
 
-Intro videos and talks are transcribed and analyzed to build a picture of each attendee: their interests, skills, and what they're working on. At smaller events the system scores every pair; at larger events it scores selected likely and deliberately varied candidates, not just on how similar they are, but on how well they'd complement each other, a cryptographer, a programmer and a designer at a cypherpunk event, or a drummer, bassist and singer at a music gathering. Every match comes with a plain-language explanation of why the two of you should talk, not just a bare score. As more people join, matches keep recalculating, so your "people to meet" list is always current.
-
-On top of that, you can see which attendees you already know from your existing social circle, so familiar faces surface too.
+You also see which attendees you already follow on Nostr.
 
 ## Privacy and trust
 
-People are sharing videos and personal details, so privacy is layered: public profile info stays open, event-specific content like intro videos and match results is encrypted so only that event's attendees can see it, and personal settings like your "must meet" list are encrypted to you alone.
+Your profile is public. Intro videos and the attendee list are encrypted for that event's attendees, and your matches for you. The matching service the organizer chose, and the AI it uses, can read those too, because they work with them. Your "want to meet" list is encrypted to you alone.
 
 ## And the rest
 
-It's an installable, offline-friendly web app with dark and light mode, an approval-based ticketing flow to start (with pay-with-Bitcoin ticketing on the roadmap), and it keeps itself quietly up to date in the background so nobody's stuck on a stale version mid-event.
+It's an installable, offline-friendly web app with dark and light mode, an approval-based ticketing flow to start (with pay-with-Bitcoin ticketing on the roadmap), and it updates itself in the background.
 
 ## The short version
 
-Most event apps stop at ticketing and a directory. This one analyzes every attendee's intro video and talk to figure out who they'd genuinely click with (not just shared interests, but complementary skills), and explains its reasoning in plain language instead of handing you a bare score. You arrive already knowing exactly who to seek out.
+Nostrautica goes through every attendee's intro and talk, finds people with shared interests or complementary skills, and explains in plain language why they should meet. You arrive knowing who to look for.
 
-The event itself is redesigned around that idea: talks are watched ahead of time, freeing the room for the conversations the matches point you toward, and your profile is portable enough to reuse at the next event too.
+If talks are watched ahead of time, the whole event is free for those conversations. You can use the same profile at the next event.

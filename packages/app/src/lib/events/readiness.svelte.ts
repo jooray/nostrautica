@@ -35,7 +35,6 @@ import type { AppSigner } from "$lib/signer/types.js";
 import { fetchDirectoryEntry, fetchMatches } from "./attendee.js";
 import { loadEventKeys, currentEck, type EventKeys } from "./keystore.js";
 import { joinSentAt } from "$lib/stores/join-sent.svelte.js";
-import { backupNag } from "$lib/stores/backup-nag.svelte.js";
 import { hasDurableKeyBackup } from "./key-backup.js";
 import { deriveBlindingKey } from "./blinding.js";
 import {
@@ -96,13 +95,15 @@ interface PersistedReadiness {
    * an identity that hadn't finished arriving, and it wrote an empty `latched`
    * alongside it — wiping the very latch that exists to stop a completed step
    * from regressing. Those entries paint synchronously on every later visit, so
-   * they must be ignored rather than migrated.
+   * they must be ignored rather than migrated. Bumped to 3 because a v2 latch
+   * can hold a "backup" step completed while signed out, so it says a key is
+   * backed up that never was. The next load asks the relays again.
    */
   v: number;
   readiness: Readiness;
   latched: ReadinessStepId[];
 }
-const PERSIST_VERSION = 2;
+const PERSIST_VERSION = 3;
 
 function readinessKey(coordinate: string): string {
   return `readiness:${coordinate}`;
@@ -361,9 +362,9 @@ class ReadinessStore {
     return {
       role,
       // A local key's real answer is the durable marker, which costs a relay
-      // round-trip (network phase). A remote signer never consults this at all,
-      // and with no identity `backupNag.done` is true — nothing to nag about.
-      backupAcked: signer?.method === "local" ? undefined : backupNag.done,
+      // round-trip (network phase). Without a key, or with one a remote signer
+      // holds, deriveReadiness decides from `signerMethod` alone.
+      backupAcked: undefined,
       hasIntro: self ? hasIntroFrom(self) : undefined,
     };
   }

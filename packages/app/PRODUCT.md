@@ -69,7 +69,7 @@ event.
   manual|invite|manual+invite, `talks` off|on|prerecord-first, `chat` [marmot],
   `nostrContext` (N public notes summarized per attendee), `lang`, media length
   caps. The same screens must read well across these combinations.
-- **Three languages ship in the UI**: `en`, `sk`, `cs` (`LOCALES` in
+- **Five languages ship in the UI**: `en`, `sk`, `cs`, `de`, `es` (`LOCALES` in
   `src/lib/i18n/messages.ts`), plus an event language that also steers the AI's
   output. Slovak strings run noticeably longer than English — layouts are
   judged in Slovak, not in English.

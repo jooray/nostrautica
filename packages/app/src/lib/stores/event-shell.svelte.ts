@@ -32,7 +32,7 @@ function roleKey(coordinate: string): string {
   return `role:${coordinate}`;
 }
 
-/** How often to re-check local custody while the shell renders "pending". Short,
+/** How often to re-check local custody while the shell renders a non-member. Short,
  *  because it is a keystore read with no relay traffic behind it. */
 const APPROVAL_WATCH_MS = 5_000;
 
@@ -113,6 +113,7 @@ class EventShell {
    */
   async sync(naddr: string | undefined): Promise<void> {
     const tok = ++this.token;
+    this.watchForApproval(undefined); // it belongs to the event being left
     // Guard the string "undefined" / "null" too — a bad hash or a coerced
     // missing prop becomes truthy and would otherwise hit naddrToCoordinate
     // ("Bad event address: \"undefined\"" / bech32 Letter-"1" error).
@@ -166,13 +167,20 @@ class EventShell {
     try {
       // Resolve the role from local custody FIRST, and independently of the
       // context load below. `isApproved`/`loadEventKeys` are keystore reads.
-      const approved = await isApproved(coordinate);
+      let approved = await isApproved(coordinate);
       let keys = await loadEventKeys(coordinate);
       // Fresh-device deep-link: no local custody for an event this identity may
       // have created — read back the 30078 eventkeys backup (once per session).
       if (!keys && session.signer) {
+        // That lookup goes to relays, and the page's grant scan may store this
+        // event's key meanwhile. Watch for it, unless a remembered role is showing
+        // that an empty keystore must not take away.
+        if (tok === this.token && (this.role === "visitor" || this.role === "pending")) {
+          this.watchForApproval(coordinate);
+        }
         await recoverEventKeys(session.signer).catch(() => {});
         keys = await loadEventKeys(coordinate);
+        approved = await isApproved(coordinate); // the answer above predates the wait
       }
       if (tok !== this.token) return;
       const resolved: EventRole = keys?.role === "organizer"
@@ -188,7 +196,7 @@ class EventShell {
       cacheSet(roleKey(coordinate), resolved, Math.floor(Date.now() / 1000));
       // An approval that lands WHILE the event is open must move the nav, not wait
       // for a navigation (see watchForApproval).
-      this.watchForApproval(resolved === "pending" ? coordinate : undefined);
+      this.watchForApproval(this.canBeApproved(resolved) ? coordinate : undefined);
 
       // The context is needed for the tab GATING (matching/talks/chat flags),
       // not for the role. Load it after, so a slow or unreachable relay delays
@@ -233,11 +241,20 @@ class EventShell {
     if (resolved === this.role) return;
     this.role = resolved;
     cacheSet(roleKey(coordinate), resolved, Math.floor(Date.now() / 1000));
-    this.watchForApproval(resolved === "pending" ? coordinate : undefined);
+    this.watchForApproval(this.canBeApproved(resolved) ? coordinate : undefined);
   }
 
   /**
-   * While the shell renders "pending", watch for the approval landing.
+   * Whether a key may still land. "visitor" counts when signed in: an attendee on
+   * a device without this event's key has no join marker here, so that is what the
+   * keystore says until the grant scan has stored it.
+   */
+  private canBeApproved(role: EventRole): boolean {
+    return role === "pending" || (role === "visitor" && !!session.pubkey);
+  }
+
+  /**
+   * While the shell renders a non-member, watch for the approval landing.
    *
    * Reported from production: an attendee approved while sitting on the event page
    * kept the visitor-shaped bottom nav — no People, no Matches — even though the

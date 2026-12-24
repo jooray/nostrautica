@@ -122,7 +122,9 @@ function handler({ schemaName, user }) {
 }
 
 const stt = new MockStt({ default: "Hi, I'm here to meet people." });
-const llm = new MockLlm(handler);
+// The landing capture shows reasons a person could have written (landing-fixture.mjs).
+const landing = process.env.MOCK_LANDING_FIXTURE === "1" ? (await import("./landing-fixture.mjs")).landingHandler : undefined;
+const llm = new MockLlm((req) => landing?.(req) ?? handler(req));
 
 const store = new Store(DB, coordSk);
 const client = new NostrClient([RELAY]);
@@ -178,8 +180,10 @@ await coordinator.start();
 try {
   const announce = buildCoordinatorAnnounce(coordSk, {
     v: 2,
-    name: "Mock Coordinator (chat)",
-    about: "Local e2e/screenshot double with Marmot group chat — MockStt/MockLlm, no real API calls.",
+    name: landing ? "Harbour Coordinator" : "Mock Coordinator (chat)",
+    about: landing
+      ? "Runs matching and group chat for small meetups."
+      : "Local e2e/screenshot double with Marmot group chat — MockStt/MockLlm, no real API calls.",
     relays: [RELAY],
     features: {
       matching: true,

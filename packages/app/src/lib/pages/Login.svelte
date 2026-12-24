@@ -125,7 +125,7 @@
     <button class="btn primary" onclick={done}>{t("login.continue")}</button>
   </div>
 {:else}
-  <div style="display:flex;justify-content:flex-end;margin-bottom:0.5rem"><LanguageSwitch /></div>
+  <div style="display:flex;justify-content:flex-end;margin:0.9rem 0 0.5rem"><LanguageSwitch /></div>
   <h1>{t("login.welcome")}</h1>
 
   {#if error}

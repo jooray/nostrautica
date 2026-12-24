@@ -774,7 +774,7 @@ Serienbrief nimmst: öffne sie direkt in Excel, Google Sheets oder was auch
 immer du schon verwendest. Die einfache Liste mit Links ist eher für
 Leute da, die ihren Versand selbst skripten.
 
-### Ein ehrlicher Vorbehalt
+### Wann „unbenutzt“ nicht stimmt
 
 „Verwendet“ zählt nur nach oben: Hat die App einen Code einmal als
 verwendet gesehen, bleibt er dauerhaft so markiert. Aber „unbenutzt“ ist
