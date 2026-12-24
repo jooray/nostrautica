@@ -193,7 +193,8 @@ describe("toEventPost", () => {
       tags: [["d", "stuck"], ["title", "Pinned"], ["published_at", String(year2099)]],
     };
     const post = toEventPost(article, []);
-    expect(post.publishedAt).toBeLessThanOrEqual(now);
+    // Read the clock again: it may have ticked over since `now`.
+    expect(post.publishedAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
     // A genuinely dated post is untouched — the clamp is a ceiling, not a rewrite.
     expect(toEventPost(pub("normal", 1500), []).publishedAt).toBe(1500);
 
@@ -205,7 +206,7 @@ describe("toEventPost", () => {
       granted,
     );
     expect(members.locked).toBe(false);
-    expect(members.publishedAt).toBeLessThanOrEqual(now);
+    expect(members.publishedAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
   });
 
   it("locks instead of throwing on a garbled ciphertext under the right id", () => {

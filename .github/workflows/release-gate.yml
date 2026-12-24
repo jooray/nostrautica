@@ -58,6 +58,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @nostrautica/protocol build
+      # The coordinator's audio tests run the real ffmpeg and ffprobe.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm check
       - run: pnpm --filter @nostrautica/app build
       # Hand THIS build (base "/", the nsite shape) to the nsite publish job (audit
