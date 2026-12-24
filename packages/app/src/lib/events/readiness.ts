@@ -213,7 +213,11 @@ export function deriveReadiness(input: ReadinessInput): Readiness {
   // --- backup ---
   const signerHoldsKey = input.signerMethod === "nip07" || input.signerMethod === "nip46";
   let backup: ReadinessStep;
-  if (signerHoldsKey) {
+  if (!input.signerMethod) {
+    // Signed out: there is no key yet, so none can be secured. "complete" here
+    // would also latch, and then vouch for a key created a minute later.
+    backup = { id: "backup", state: "waiting", labelKey: LABEL.backup };
+  } else if (signerHoldsKey) {
     backup = {
       id: "backup",
       state: "complete",

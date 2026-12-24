@@ -1,9 +1,8 @@
 # Nostrautica: Průvodce pro účastníky
 
-Někdo vás pozval na akci, která běží na Nostrautice. O co jde: nahrajete si
+Někdo vás pozval na akci, která běží na Nostrautice. Nahrajete si
 krátké video, ve kterém se představíte, a ještě před začátkem akce vám aplikace
-řekne, **koho přesně se vyplatí potkat, a proč**. Žádné další doufání, že u
-kávovaru narazíte na tu pravou osobu.
+řekne, **koho se vyplatí potkat a proč**.
 
 Pět minut nastavení, celé na telefonu.
 
@@ -29,8 +28,8 @@ jestli jste návštěvník, čekáte, nebo jste uvnitř.
 
 Nainstalovaná aplikace je vlastní prohlížeč. Odkaz, na který klepnete v
 chatovací aplikaci, se otevře v Safari nebo Chrome, a ten o identitě, kterou
-jste si vytvořili v aplikaci, neví nic — jiné přihlášení, žádné akce — takže
-pozvánka dorazí na jediné místo, kde se nedá použít, a vypadá to, jako by
+jste si vytvořili v aplikaci, neví nic. Nejste v něm přihlášení
+a nevidí vaše akce, takže pozvánka se v něm použít nedá a vypadá to, jako by
 organizátorův odkaz nefungoval.
 
 Odkaz si raději zkopírujte, otevřete Nostrauticu z plochy a vložte ho na
@@ -57,7 +56,7 @@ Klepněte na **Připojit se k akci** a vyplňte, jak by vás lidé měli znát:
   viděli, že se zúčastníte. Nechte ho nezaškrtnuté, pokud chcete mít účast jen
   uvnitř akce.
 
-Žádný e-mail, žádné heslo, žádná registrace. Když klepnete na **Vytvořit
+E-mail ani heslo nepotřebujete. Když klepnete na **Vytvořit
 identitu a připojit se**, aplikace vám na místě vytvoří přenosnou identitu (víc
 o tom na konci: je to pěkný bonus).
 

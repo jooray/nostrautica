@@ -17,6 +17,9 @@
  *                specs do: hand-starting the pieces is what produced the
  *                double-bound-port and stale-CSP failures this file was written to
  *                end, and the capture needs all of relay + Blossom + coordinator.
+ *   landing      the same, running e2e/landing-shots.mjs: the landing page's own
+ *                pictures (web/assets/screenshots/<lang>/), with invented people and
+ *                real-looking match reasons from local-infra/landing-fixture.mjs.
  *
  * The defining property (audit D-11): if a selected tier's infrastructure can't
  * start or fails its health probe, SETUP FAILS LOUDLY (exit 1) — it is never a
@@ -33,6 +36,7 @@
  *
  * Usage:  node e2e/orchestrator.mjs <smoke|integration|chat|full> [-- <playwright args>]
  *         node e2e/orchestrator.mjs shots            (all shipped locales)
+ *         node e2e/orchestrator.mjs landing          (the landing page's pictures)
  *         SHOT_LOCALES=de,es node e2e/orchestrator.mjs shots
  */
 import { spawn, execFileSync, spawnSync } from "node:child_process";
@@ -50,7 +54,7 @@ import { dirname, join, resolve } from "node:path";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 
-const TIERS = ["smoke", "integration", "chat", "full", "shots"];
+const TIERS = ["smoke", "integration", "chat", "full", "shots", "landing"];
 const argv = process.argv.slice(2);
 const tier = argv[0];
 const passthroughIdx = argv.indexOf("--");
@@ -68,9 +72,11 @@ const NEEDS = {
   chat: { relay: true, blossom: true, coordinator: true },
   full: { relay: true, blossom: true, coordinator: true },
   shots: { relay: true, blossom: true, coordinator: true },
+  landing: { relay: true, blossom: true, coordinator: true },
 }[tier];
 /** Screenshot mode: capture instead of running specs. */
-const SHOTS = tier === "shots";
+const SHOTS = tier === "shots" || tier === "landing";
+const SHOT_SCRIPT = tier === "landing" ? "landing-shots.mjs" : "screenshot-refresh.mjs";
 const SHOT_LOCALES = (process.env.SHOT_LOCALES ?? "en,sk,cs,de,es")
   .split(",")
   .map((l) => l.trim())
@@ -427,6 +433,7 @@ function startCoordinator() {
     NODE_TLS_REJECT_UNAUTHORIZED: "0",
     // Specs read this to assert on the daemon's decisions (hierarchy.spec.ts).
     E2E_COORDINATOR_LOG: COORD_LOG,
+    ...(tier === "landing" ? { MOCK_LANDING_FIXTURE: "1" } : {}),
   };
   spawnTracked("coordinator", "node", [resolve(HERE, script)], { env });
 }
@@ -482,7 +489,7 @@ async function runShots(env) {
     const code = await new Promise((done) => {
       // infra:false — this process is SUPPOSED to exit; tracking it only so a
       // SIGINT to the orchestrator tears down the browser it drives.
-      const child = spawnTracked("screenshot-refresh", "node", [resolve(HERE, "screenshot-refresh.mjs")], {
+      const child = spawnTracked("screenshots", "node", [resolve(HERE, SHOT_SCRIPT)], {
         env: {
           ...env,
           LOCALE: locale,

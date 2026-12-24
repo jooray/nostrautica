@@ -1,9 +1,8 @@
 # Nostrautica: Príručka účastníka
 
-Niekto vás pozval na podujatie, ktoré beží na Nostrautike. O čo ide: nahráte si
+Niekto vás pozval na podujatie, ktoré beží na Nostrautike. Nahráte si
 krátke video, v ktorom sa predstavíte, a ešte pred začiatkom podujatia vám
-aplikácia povie, **koho presne sa oplatí stretnúť, a prečo**. Už žiadne dúfanie,
-že pri kávovare narazíte na tú správnu osobu.
+aplikácia povie, **koho sa oplatí stretnúť a prečo**.
 
 Päť minút nastavenia, celé na telefóne.
 
@@ -29,8 +28,8 @@ ste návštevník, čakáte, alebo ste vnútri.
 
 Nainštalovaná aplikácia je vlastný prehliadač. Odkaz, na ktorý klepnete v
 četovacej aplikácii, sa otvorí v Safari alebo Chrome, a ten o identite, ktorú
-ste si vytvorili v aplikácii, nevie nič — iné prihlásenie, žiadne podujatia —
-takže pozvánka dorazí na jediné miesto, kde sa nedá použiť, a vyzerá to, akoby
+ste si vytvorili v aplikácii, nevie nič. Nie ste v ňom prihlásení
+a nevidí vaše podujatia, takže pozvánka sa v ňom použiť nedá a vyzerá to, akoby
 organizátorov odkaz nefungoval.
 
 Odkaz si radšej skopírujte, otvorte Nostrauticu z plochy a vložte ho na
@@ -59,7 +58,7 @@ Klepnite na **Pripojiť sa k podujatiu** a vyplňte, ako by vás mali ľudia poz
   videli, že sa zúčastníte. Nechajte ho odškrtnuté, ak si chcete účasť nechať
   len vnútri podujatia.
 
-Žiadny e-mail, žiadne heslo, žiadna registrácia. Keď klepnete na **Vytvoriť
+E-mail ani heslo nepotrebujete. Keď klepnete na **Vytvoriť
 identitu a pripojiť sa**, aplikácia vám na mieste vytvorí prenosnú identitu
 (viac o tom na konci: je to pekný bonus).
 

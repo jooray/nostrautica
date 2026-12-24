@@ -53,7 +53,7 @@ export const configSchema = z.object({
       ncryptsec_file: z.string().optional(),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   relays: z
     .object({
       default: z.array(z.string()).min(1),
@@ -91,14 +91,14 @@ export const configSchema = z.object({
         .optional(),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   stt: z
     .object({
       provider: z.enum(["venice-stt", "local-whisper"]).default("venice-stt"),
       model: z.string().default("openai/whisper-large-v3"),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   models: z.object({
     summary: modelRefSchema,
     match: modelRefSchema,
@@ -106,7 +106,7 @@ export const configSchema = z.object({
     // Translates user-authored profile fields into the event language (spec §7.1).
     // Default gemini-3-flash-preview (a Venice model id, see benchmarks/matching);
     // it sees user content, so it inherits the provider's require_private by default.
-    translate: modelRefSchema.default({
+    translate: modelRefSchema.prefault({
       provider: "venice",
       model: "gemini-3-flash-preview",
     }),
@@ -148,7 +148,7 @@ export const configSchema = z.object({
       batch_size: z.number().int().min(1).default(10),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   // Public discovery announcement (kind 31611, docs/COORDINATOR-DISCOVERY-PLAN.md).
   // Published on boot so organizers can pick this coordinator instead of pasting
   // its npub. `announce=false` opts out (stays private/paste-only).
@@ -162,7 +162,7 @@ export const configSchema = z.object({
       terms_url: z.string().optional(),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   // Billing policy (Part 3). Payment is NOT handled here — this only shapes the
   // announce + the `billing` signal in the 21606 status. Default: free.
   pricing: z
@@ -186,7 +186,7 @@ export const configSchema = z.object({
       grace_period_sec: z.number().int().nonnegative().optional(),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   // Per-attendee / per-event usage budgets (spec §8, audit H-2). Generous abuse
   // ceilings, NOT product limits — exceeding one parks further paid processing for
   // that attendee/event (same waiting-state as a billing block) and emits a 21606
@@ -238,7 +238,7 @@ export const configSchema = z.object({
       daemon_window_hours: z.number().int().positive().max(24 * 7).default(24),
     })
     .strict()
-    .default({}),
+    .prefault({}),
   // Daemon-side security policy (audit COORD-3/COORD-20). Install is
   // protocol-level, so unsolicited 21603 grants are bounded here.
   security: z
@@ -260,7 +260,7 @@ export const configSchema = z.object({
           z.string().transform((id, ctx) => {
             const hex = toHexPubkey(id);
             if (!hex) {
-              ctx.addIssue({ code: z.ZodIssueCode.custom, message: `not an npub or 64-char hex pubkey: ${JSON.stringify(id)}` });
+              ctx.addIssue({ code: "custom", message: `not an npub or 64-char hex pubkey: ${JSON.stringify(id)}` });
               return z.NEVER;
             }
             return hex;
@@ -302,7 +302,7 @@ export const configSchema = z.object({
       allow_unbounded_spend: z.boolean().default(false),
     })
     .strict()
-    .default({}),
+    .prefault({}),
 }).strict();
 
 export type CoordinatorConfig = z.infer<typeof configSchema>;
@@ -417,7 +417,7 @@ export interface LoadConfigOptions {
  * (strict) schema can then parse it. Mutates a shallow-cloned spine only where a
  * deletion happens; the input is left alone.
  */
-function pruneKeys(raw: unknown, issues: { path: (string | number)[]; keys: string[] }[]): unknown {
+function pruneKeys(raw: unknown, issues: { path: PropertyKey[]; keys: string[] }[]): unknown {
   const clone = structuredClone(raw) as any;
   for (const issue of issues) {
     let node = clone;

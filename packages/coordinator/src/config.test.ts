@@ -118,6 +118,39 @@ allow_insecure_urls = true
  * allowlist, no error and no log — the event crossed the free tier into `grace`,
  * then `blocked`, and every paid job for it parked mid-event.
  */
+describe("omitted sections", () => {
+  it("get every inner default, not an empty object", () => {
+    // `.default({})` on a section means `{}` to zod 4; config.ts uses `.prefault`.
+    // With the former, `max_events` and every budget would load as `undefined`,
+    // and a comparison against `undefined` never trips a limit.
+    const cfg = configSchema.parse({
+      relays: { default: ["wss://relay.example"] },
+      models: Object.fromEntries(["summary", "match", "embed"].map((r) => [r, { provider: "venice", model: "m" }])),
+    });
+    expect(cfg.models.translate).toEqual({ provider: "venice", model: "gemini-3-flash-preview" });
+    expect(cfg.stt).toEqual({ provider: "venice-stt", model: "openai/whisper-large-v3" });
+    expect(cfg.coordinator).toEqual({ announce: true, name: "Nostrautica coordinator" });
+    expect(cfg.pricing).toEqual({ model: "free", free_eids: [] });
+    expect(cfg.matching).toEqual({
+      prefilter_threshold: 50,
+      prefilter_top_m: 30,
+      prefilter_random: 10,
+      top_k: 20,
+      batch_size: 10,
+    });
+    expect(cfg.security).toEqual({
+      max_events: 50,
+      allowed_eid_pubkeys: [],
+      allow_unverified_model_privacy: false,
+      relay_allowlist: [],
+      allow_insecure_urls: false,
+      allow_unbounded_spend: false,
+    });
+    expect(Object.keys(cfg.budgets)).toHaveLength(10);
+    for (const [limit, value] of Object.entries(cfg.budgets)) expect(value, limit).toBeGreaterThan(0);
+  });
+});
+
 describe("unknown config keys are loud", () => {
   it("reports a renamed key by its full path and still loads", () => {
     const body = BASE + `\n[pricing]\nmodel = "per_user"\nfree_organizers = ["abc"]\n`;

@@ -56,12 +56,13 @@
   <label class="row" style="gap:0.6rem;align-items:flex-start;cursor:pointer">
     <input
       type="checkbox"
+      style="width:1.15rem;height:1.15rem;min-height:0;padding:0;flex:none;margin:0.15rem 0 0"
       checked={externalImages.allowed}
       onchange={(e) => setExternalImagesAllowed(e.currentTarget.checked)}
     />
     <span>
       <span>{t("settings.externalImages")}</span>
-      <span class="muted" style="display:block">{t("settings.externalImages.hint")}</span>
+      <span class="muted" style="display:block;font-weight:400;margin-top:0.2rem">{t("settings.externalImages.hint")}</span>
     </span>
   </label>
 </div>

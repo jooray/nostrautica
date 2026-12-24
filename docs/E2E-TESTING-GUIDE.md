@@ -468,6 +468,15 @@ and it is worth reading its output rather than just the exit code.
 Output goes to `docs/images/{organizer,participant,app}` for English and
 `-<locale>` suffixed directories for everything else.
 
+### 5.2 The landing page's pictures: `pnpm e2e:landing`
+
+The landing page does not reuse the guides' images. Those document every step,
+empty lists included; the landing page has to show matches with reasons. The
+`landing` mode runs `e2e/landing-shots.mjs` on the same stack with invented
+people from `e2e/local-infra/landing-fixture.mjs` and writes
+`web/assets/screenshots/<locale>/*.webp`, which `web/assets/app.js` picks by the
+page's language. It needs `cwebp`. A missing element fails the run.
+
 ---
 
 ## 6. Producing the two user guides

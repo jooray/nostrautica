@@ -974,6 +974,13 @@
 {/if}
 
 <style>
+  /* One question among the form's fields, not a boxed-in section: without this the
+     browser draws its default dark groove around it. */
+  .modepick {
+    border: none;
+    margin: 1rem 0 0;
+    padding: 0;
+  }
   /* Native datetime-local picker (start/end, spec §16 NIP-52): the calendar/clock
      icon already follows the theme via color-scheme (app.css), this just gives it
      the same hover affordance as other interactive inputs. */

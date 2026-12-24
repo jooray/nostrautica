@@ -691,7 +691,7 @@ hromadnú korešpondenciu: otvorí sa priamo v Exceli, Google Sheets alebo v
 čomkoľvek, čo už používate. Obyčajný zoznam odkazov je tu skôr pre tých,
 čo si rozosielanie riešia vlastným skriptom.
 
-### Jedna úprimná poznámka
+### Kedy „nepoužité“ neplatí
 
 „Použité“ počíta iba dopredu: keď aplikácia raz uvidí kód ako použitý,
 zostane tak označený navždy. „Nepoužité“ je ale slabší signál, než sa zdá.

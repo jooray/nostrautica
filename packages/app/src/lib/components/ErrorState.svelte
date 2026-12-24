@@ -32,16 +32,18 @@
   } = $props();
 
   const category = $derived<ErrorCategory>(categorizeError(error, { online: online.isOnline }));
-  const headlineKey = $derived<MessageKey>(`error.cat.${category}` as MessageKey);
-  const detail = $derived(errorDetail(error));
+  /** A link that does not decode: the page's advice about relays and a retry would both be wrong. */
+  const badLink = $derived(category === "badLink");
+  const headlineKey = $derived<MessageKey>(badLink ? "error.badEventLink" : (`error.cat.${category}` as MessageKey));
+  const detail = $derived(badLink ? "" : errorDetail(error));
 </script>
 
 <div class="card warn" role="alert">
   <strong>{t(headlineKey)}</strong>
-  {#if body}
+  {#if body && !badLink}
     <p class="muted" style="margin:0.35rem 0 0">{t(body)}</p>
   {/if}
-  {#if onRetry}
+  {#if onRetry && !badLink}
     <div class="row" style="margin-top:0.6rem">
       <button class="btn inline" onclick={onRetry} disabled={retrying}>
         {retrying ? t("error.state.retrying") : t("error.state.retry")}

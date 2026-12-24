@@ -1,9 +1,7 @@
 # Nostrautica: Guía del participante
 
-Alguien te invitó a un evento que funciona con Nostrautica. La idea es esta:
-grabas un video corto para presentarte, y antes de que empiece el evento la
-aplicación te dice **exactamente a quién vale la pena conocer, y por qué**. Se
-acabó eso de esperar toparte con la persona correcta junto a la cafetera.
+Alguien te invitó a un evento que funciona con Nostrautica. Grabas un video corto para presentarte, y antes de que empiece el evento la
+aplicación te dice **a quién vale la pena conocer y por qué**.
 
 Cinco minutos de preparación, todo desde el teléfono.
 

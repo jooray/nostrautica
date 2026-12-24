@@ -67,6 +67,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm check
       - run: pnpm --filter @nostrautica/app build
+      # `pnpm check` ran before there was a build, so the tests that read the built
+      # service worker skipped themselves. Run them on both builds.
+      - run: pnpm --filter @nostrautica/app exec vitest run src/lib/pwa-manifest.test.ts
       # Hand THIS build (base "/", the nsite shape) to the nsite publish job (audit
       # R-63), so what gets published is the bytes this gate tested, not a second
       # build in the job that holds the signing credential. Uploaded before the
@@ -115,6 +118,7 @@ jobs:
           grep -q '/app/_app/' "$out/index.html" \
             || { echo "::error::index.html does not reference /app/_app/ — the JS/CSS bundles would 404 in production"; exit 1; }
           echo "base-path assertions passed"
+          pnpm --filter @nostrautica/app exec vitest run src/lib/pwa-manifest.test.ts
       # High-severity dependency advisories fail the gate (audit R16 keeps this in CI).
       - name: Dependency audit
         env:

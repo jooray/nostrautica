@@ -1,9 +1,7 @@
 # Nostrautica: Participant Guide
 
-Someone invited you to an event that runs on Nostrautica. Here's the deal:
-you record a short video introducing yourself, and before the event starts
-the app tells you **exactly who there is worth meeting, and why**. No more
-hoping you bump into the right person at the coffee machine.
+Someone invited you to an event that runs on Nostrautica. You record a short video introducing yourself, and before the event starts
+the app tells you **who there is worth meeting, and why**.
 
 Five minutes of setup, all on your phone.
 
@@ -29,8 +27,8 @@ which event you're in and whether you're a visitor, waiting, or in.
 
 An installed app is its own browser. A link you tap in a chat app opens in
 Safari or Chrome, which knows nothing about the identity you set up inside the
-app — different session, no events — so the invite arrives in the one place it
-can't be used, and it looks like the organizer's link is broken.
+app. It is a different session with none of your events, so the invite can't be
+used there and it looks like the organizer's link is broken.
 
 Copy the link instead, open Nostrautica from your home screen, and paste it
 into **Add an event from a link** on the events screen. It opens exactly as
@@ -56,7 +54,7 @@ Tap **Join this event** and fill in how people should know you:
 - There's a checkbox to **publish a public RSVP** if you want others to see
   you're attending. Leave it off to keep your attendance inside the event.
 
-No email, no password, no signup. When you tap **Create identity & join**, the
+You don't need an email or a password. When you tap **Create identity & join**, the
 app makes a portable identity for you on the spot (more on that at the end: it's a nice bonus).
 
 > **Already use one of these?** If you tap **Already on Nostr? Sign in**, you
@@ -95,8 +93,8 @@ After you submit, one of two things happens depending on your link:
 
 Back on **Overview**, a short **"Getting you ready"** checklist tracks exactly
 where you are (Joined → Backup secured → Intro submitted → Processing →
-Matches ready) and shows you the *one* next thing to do, front and center. No
-guessing why matches haven't appeared yet: the list tells you.
+Matches ready) and shows you the next thing to do. If matches haven't appeared yet, the
+list tells you why.
 
 ### If the event belongs to a community
 

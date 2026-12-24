@@ -27,6 +27,7 @@ import {
   type CacheEntry,
   type PersistBackend,
 } from "$lib/cache/persist.js";
+import { categorizeError } from "$lib/nostr/errors.js";
 import { loadEventContext, eventRelayHints } from "./event-context.js";
 
 function memPersist(): PersistBackend {
@@ -183,5 +184,15 @@ describe("loadEventContext — forged-config rejection (APPK-1)", () => {
     const ctx = await loadEventContext(naddr);
     expect(ctx.title).toBe("Edited");
     expect(ctx.contextAt).toBe(2_000);
+  });
+});
+
+describe("a link cut off on its way here", () => {
+  it("is reported as a bad link, without asking any relay", async () => {
+    fetchEvents.mockClear();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = await loadEventContext(naddr.slice(0, 40)).catch((e) => e);
+    expect(categorizeError(failure, { online: true })).toBe("badLink");
+    expect(fetchEvents).not.toHaveBeenCalled();
   });
 });

@@ -14,6 +14,7 @@ import {
   pickLatest,
 } from "@nostrautica/protocol";
 import { fetchEvents, addRelays } from "$lib/nostr/ndk.js";
+import { BadEventLinkError } from "$lib/nostr/errors.js";
 import { onlyVerified, onlyAddressed } from "$lib/nostr/verify.js";
 import { i18n, t } from "$lib/i18n/i18n.svelte.js";
 import { cacheGet, cacheSet, ANON } from "$lib/cache/persist.js";
@@ -94,14 +95,14 @@ export async function loadEventContext(
   opts: { adoptLang?: boolean } = {},
 ): Promise<EventContext> {
   if (!naddr || naddr === "undefined" || naddr === "null") {
-    throw new Error(t("error.badEventLink"));
+    throw new BadEventLinkError(t("error.badEventLink"));
   }
   let decoded: { coordinate: string; relays: string[] };
   try {
     decoded = naddrToCoordinate(naddr);
   } catch (e) {
     console.error("Bad event address:", JSON.stringify(naddr), e);
-    throw new Error(t("error.badEventLink"));
+    throw new BadEventLinkError(t("error.badEventLink"));
   }
   const { coordinate, relays } = decoded;
   if (relays.length) addRelays(relays);

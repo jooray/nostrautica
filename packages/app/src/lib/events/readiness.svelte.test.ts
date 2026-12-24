@@ -49,7 +49,6 @@ vi.mock("$lib/media/submit.js", () => ({
     (self?.media ?? []).some((m) => m.kind === "intro") || !!self?.introText?.trim(),
 }));
 vi.mock("$lib/stores/join-sent.svelte.js", () => ({ joinSentAt: () => undefined }));
-vi.mock("$lib/stores/backup-nag.svelte.js", () => ({ backupNag: { done: true } }));
 vi.mock("$lib/stores/online.svelte.js", () => ({ online: { isOnline: true } }));
 
 import { readinessStore } from "./readiness.svelte.js";
@@ -160,7 +159,7 @@ describe("readinessStore: custody", () => {
     const [key, value] = cacheSet.mock.calls.at(-1)!;
     expect(key).toBe(`readiness:${ctx.coordinate}`);
     const stored = value as { v: number; latched: ReadinessStepId[] };
-    expect(stored.v).toBe(2);
+    expect(stored.v).toBe(3);
     expect(stored.latched).toContain("joined");
   });
 
@@ -277,7 +276,7 @@ describe("readinessStore: local phase", () => {
   });
 
   it("a local key's backup step waits for the DURABLE marker, not the dismiss-nag", async () => {
-    // backupNag.done is stubbed true here; only the relay marker may complete
+    // The device-local "I saved it" dismissal is no evidence; only the relay marker may complete
     // the step, or the monotonic latch would make one dishonest "secured"
     // permanent.
     const ctx = ctxFor();
@@ -285,5 +284,21 @@ describe("readinessStore: local phase", () => {
     hasDurableKeyBackup.mockResolvedValue(false);
     await readinessStore.load(ctx, signer("local"));
     expect(stateOf("backup")).toBe("action-required");
+  });
+
+  it("reading the invite signed out does not tick the backup of a key made afterwards", async () => {
+    // The usual way in: open the link, read the page, then join with a new key.
+    // The signed-out card used to say "Backup secured" (nothing to nag about), the
+    // latch kept it, and the new key was shown as backed up from then on.
+    const ctx = ctxFor();
+    await readinessStore.load(ctx, null, { anonymous: true });
+    expect(stateOf("backup")).toBe("waiting");
+
+    loadEventKeys.mockResolvedValue({ coordinate: ctx.coordinate, role: "attendee", eck: ECK });
+    hasDurableKeyBackup.mockResolvedValue(false);
+    await readinessStore.load(ctx, signer("local"));
+    expect(stateOf("backup")).toBe("action-required");
+    const [, stored] = cacheSet.mock.calls.at(-1)! as [string, { latched: ReadinessStepId[] }];
+    expect(stored.latched).not.toContain("backup");
   });
 });

@@ -10,17 +10,19 @@
  * sk/cs folders, and every "dark" shot was a byte-identical copy of light
  * because the theme-toggle button's English name never matched in sk/cs).
  *
+ * The landing page's pictures are not taken here: see landing-shots.mjs.
+ *
  * Requires a coordinator with real Marmot chat support running against the
  * local relay (see e2e/local-infra/mock-coordinator-chat.mjs) and a matching
  * kind-31611 announcement already published — see docs/E2E-TESTING-GUIDE.md.
  */
 import { chromium } from "@playwright/test";
-import { mkdirSync, copyFileSync, existsSync, unlinkSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, unlinkSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 const BASE_URL = process.env.NOSTRAUTICA_URL ?? "http://localhost:4173";
-const DOCS = process.env.NOSTRAUTICA_DOCS_DIR ?? "/Users/juraj/projects/nostrautica/docs/images";
-const WEB = process.env.NOSTRAUTICA_WEB_DIR ?? "/Users/juraj/projects/nostrautica/web/assets/screenshots";
+const DOCS = process.env.NOSTRAUTICA_DOCS_DIR ?? fileURLToPath(new URL("../docs/images", import.meta.url));
 const LOCALE = process.env.LOCALE ?? "en";
 const COORDINATOR_NPUB =
   process.env.COORDINATOR_NPUB ?? "npub1ersh9uzpyp3xafd04xjweuwchjfyhpu6edrkzddhm5chx52t8jas30gjfz";
@@ -476,36 +478,6 @@ async function pollReload(page, check, { maxMs = 40000, stepMs = 4000 } = {}) {
   return check().catch(() => false);
 }
 
-/**
- * Mirror a just-captured DOCS screenshot into web/assets/screenshots too, for
- * the handful of stems the landing page also embeds. Takes ONE stem identity
- * — not two independent path strings — so src and dest are always the exact
- * same basename by construction: there is no way to call this with one
- * stem's bytes landing under a DIFFERENT stem's name in web/, which is
- * exactly the silent-substitution failure mode this file needs to never
- * reproduce (see clearStem's comment). If the source wasn't captured this
- * run (or ever), this silently no-ops — it mirrors, it never substitutes.
- *
- * ENGLISH RUNS ONLY, and that guard is the whole point of this note. The source
- * `dir` is locale-scoped (`participant`, `participant-sk`, `participant-cs`)
- * while `WEB` is not, so without it a three-locale refresh mirrored all three in
- * sequence and whichever ran LAST won. `cs` is last, so the single English
- * landing page (`web/index.html`, which has no locale variants) shipped Czech
- * screenshots — ten of its twelve, live in production, and the guard above was
- * carefully worded about stem substitution while this walked straight past it.
- */
-function mirrorToWeb(dir, stem, theme) {
-  if (LOCALE !== "en") return;
-  const name = `${stem}-${theme}.png`;
-  const src = `${DOCS}/${dir}/${name}`;
-  const dest = `${WEB}/${name}`;
-  try {
-    if (existsSync(src)) copyFileSync(src, dest);
-  } catch {
-    /* best-effort mirror into web/assets/screenshots */
-  }
-}
-
 async function main() {
   mkdirSync(`${DOCS}/${orgDir}`, { recursive: true });
   mkdirSync(`${DOCS}/${partDir}`, { recursive: true });
@@ -658,7 +630,6 @@ async function main() {
   await olga.goto(`/#/e/${naddr}/admin`);
   await olga.waitForTimeout(1500);
   await shoot(olga, orgDir, "03-admin-empty", "light");
-  mirrorToWeb(orgDir, "03-admin-empty", "light");
   await setThemeNoReload(olga, "dark");
   await shoot(olga, orgDir, "03-admin-empty", "dark");
   await setThemeNoReload(olga, "light");
@@ -831,12 +802,10 @@ async function main() {
   for (const stem of ["02-event-page", "02-event-overview"]) {
     await shoot(nina, partDir, stem, "light");
   }
-  mirrorToWeb(partDir, "02-event-page", "light");
   await setTheme(nina, "dark");
   for (const stem of ["02-event-page", "02-event-overview"]) {
     await shoot(nina, partDir, stem, "dark");
   }
-  mirrorToWeb(partDir, "02-event-page", "dark");
   await setTheme(nina, "light");
 
   await nina.goto(`/#/e/${naddr}/join`);
@@ -1030,7 +999,6 @@ async function main() {
   await nina.goto(`/#/e/${naddr}/attendees`);
   await nina.waitForTimeout(1500);
   await shoot(nina, partDir, "08-attendees", "light");
-  mirrorToWeb(partDir, "08-attendees", "light");
   // setThemeNoReload, not setTheme: this roster reflects Nina's own live
   // approval/role state, which keeps resolving in the background right
   // around here (pending → approved, bottom-nav item count changing) — a
@@ -1039,7 +1007,6 @@ async function main() {
   // data-theme in place needs no refetch, so both shots land on one moment.
   await setThemeNoReload(nina, "dark");
   await shoot(nina, partDir, "08-attendees", "dark");
-  mirrorToWeb(partDir, "08-attendees", "dark");
   await setThemeNoReload(nina, "light");
 
   // ---- participant/10-attendee-detail: the guides reference this stem
@@ -1353,19 +1320,11 @@ async function main() {
         await nina.locator("h2.band-head").first().scrollIntoViewIfNeeded();
         await nina.waitForTimeout(400);
         await shoot(nina, partDir, "11-people-matches", "light");
-        // The landing page's HERO image, so it must be mirrored. It was the one
-        // stem web/index.html embeds that nothing kept in sync: the People/Matches
-        // merge renamed this stem from `11-matches`, the old mirror calls went with
-        // the old name, and index.html was left pointing at a file that no longer
-        // existed — a 404 on the most prominent image on the site, with
-        // fetchpriority="high", until 2026-09-14.
-        mirrorToWeb(partDir, "11-people-matches", "light");
         // setThemeNoReload: a real reload re-fetches the roster/match list
         // from relays, same rationale as 08-attendees above — nothing here
         // needs a refetch just to re-theme the same on-screen state.
         await setThemeNoReload(nina, "dark");
         await shoot(nina, partDir, "11-people-matches", "dark");
-        mirrorToWeb(partDir, "11-people-matches", "dark");
         await setThemeNoReload(nina, "light");
       } else {
         skip(
@@ -1382,10 +1341,8 @@ async function main() {
   await nina.goto("/#/me");
   await nina.waitForTimeout(500);
   await shoot(nina, partDir, "13-me", "light");
-  mirrorToWeb(partDir, "13-me", "light");
   await setTheme(nina, "dark");
   await shoot(nina, partDir, "13-me", "dark");
-  mirrorToWeb(partDir, "13-me", "dark");
   await setTheme(nina, "light");
 
   // ---- participant/14-more, 14-messages, 15-dm-chat, 18-mute-confirm ----
@@ -1594,13 +1551,11 @@ async function main() {
   await olga.goto(`/#/e/${naddr}/talks`);
   await olga.waitForTimeout(1500);
   await shoot(olga, partDir, "26-talks-empty", "light");
-  mirrorToWeb(partDir, "26-talks-empty", "light");
   // setThemeNoReload: a real reload re-fetches the talks list, and the fixed
   // 400ms after reload wasn't enough — the dark shot landed on a loading
   // placeholder instead of the empty-state content.
   await setThemeNoReload(olga, "dark");
   await shoot(olga, partDir, "26-talks-empty", "dark");
-  mirrorToWeb(partDir, "26-talks-empty", "dark");
   await setThemeNoReload(olga, "light");
 
   // ---- participant/27-talks-submit + 27b-talks-url (item 2): the talk-source

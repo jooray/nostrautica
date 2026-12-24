@@ -90,6 +90,20 @@
       if (dict[key] !== undefined) el.setAttribute("aria-label", dict[key]);
     });
 
+    document.querySelectorAll("[data-i18n-alt]").forEach(function (el) {
+      var key = el.getAttribute("data-i18n-alt");
+      if (dict[key] !== undefined) el.setAttribute("alt", dict[key]);
+    });
+
+    // The app's screenshots exist in every language the page does
+    // (assets/screenshots/<lang>/, captured by `pnpm e2e:landing`).
+    document.querySelectorAll("picture source, picture img").forEach(function (el) {
+      var attr = el.tagName === "IMG" ? "src" : "srcset";
+      var now = el.getAttribute(attr) || "";
+      var next = now.replace(/(assets\/screenshots\/)[a-z]{2}\//, "$1" + lang + "/");
+      if (next !== now) el.setAttribute(attr, next);
+    });
+
     // Locale-specific link targets (e.g. the sk/cs guide pages) — falls back to
     // the href already in the markup (the English page) when a locale doesn't
     // have a translated key, so this never produces a broken link.

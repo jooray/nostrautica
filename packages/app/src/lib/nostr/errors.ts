@@ -105,7 +105,16 @@ export function noteRelayPublishFailure(url: string, reason: unknown): void {
  * users get a plain-language headline + a safe next action, and the raw text is
  * hidden behind a "technical details" disclosure.
  */
-export type ErrorCategory = "offline" | "timeout" | "notFound" | "access" | "decrypt" | "generic";
+export type ErrorCategory = "offline" | "timeout" | "notFound" | "access" | "decrypt" | "badLink" | "generic";
+
+/**
+ * The event address in the link does not decode (cut off by a messenger, mistyped).
+ * No relay was asked, so none of the network advice applies and a retry cannot help.
+ * Its message is already translated copy (`error.badEventLink`).
+ */
+export class BadEventLinkError extends Error {
+  override name = "BadEventLinkError";
+}
 
 const CATEGORY_PATTERNS: [ErrorCategory, RegExp][] = [
   ["timeout", /\btimed?\s?out\b|\btimeout\b/i],
@@ -121,6 +130,8 @@ const CATEGORY_PATTERNS: [ErrorCategory, RegExp][] = [
  * dropped connection never looks like a terminal error.
  */
 export function categorizeError(reason: unknown, opts?: { online?: boolean }): ErrorCategory {
+  // Before the offline check: the link stays broken when the connection returns.
+  if (reason instanceof BadEventLinkError) return "badLink";
   const online = opts?.online ?? (typeof navigator === "undefined" ? true : navigator.onLine);
   if (!online) return "offline";
   const msg =

@@ -10,7 +10,7 @@
  * authority, surfaced as an "update the app" prompt (see the version helpers
  * below).
  */
-import { z } from "zod";
+import { int, text, z } from "./zod.js";
 import { isEventCoordinate } from "./coordinate.js";
 
 export const PROTOCOL_VERSION = 2;
@@ -166,7 +166,7 @@ function base64Bytes(nBytes: number, label: string) {
  *  APPR-1/APPR-2: this is the schema-boundary half — callers that render a URL
  *  as a clickable link additionally re-check the scheme at render time). */
 function httpsUrl(maxLen?: number) {
-  return (maxLen === undefined ? z.string() : z.string().max(maxLen)).url().refine((u) => {
+  return (maxLen === undefined ? z.string() : text(maxLen)).refine((u) => {
     try {
       return new URL(u).protocol === "https:";
     } catch {
@@ -210,7 +210,7 @@ const mediaDescriptorBase = z
     ox: hex32, // sha256 of plaintext
     // v2 (NIP §8): a real blob is at least 1 byte — AES-GCM always emits ≥ the
     // 16-byte tag — so `size: 0` is no longer a valid descriptor.
-    size: z.number().int().min(1),
+    size: int().min(1),
     m: z.string(), // mime type
     // `.finite()` is load-bearing, not decoration. A MediaRecorder WebM carries
     // no Duration element, so `HTMLMediaElement.duration` reads `Infinity` until
@@ -241,7 +241,7 @@ function requireAvDuration(
   const isAv = val.m.startsWith("audio/") || val.m.startsWith("video/");
   if (isAv && val.duration === undefined) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["duration"],
       message: "duration is required for audio/video media",
     });
@@ -279,10 +279,10 @@ export const MAX_TRANSCRIPT_TEXT = 100_000;
 export const mediaTranscriptSchema = z
   .object({
     x: hex32, // the media descriptor's `x` this transcript belongs to
-    text: z.string().max(MAX_TRANSCRIPT_TEXT),
-    lang: z.string().max(MAX_LANG), // ISO-639-1 detected by STT, or the authored source language
+    text: text(MAX_TRANSCRIPT_TEXT),
+    lang: text(MAX_LANG), // ISO-639-1 detected by STT, or the authored source language
     source: z.enum(["stt", "authored"]),
-    updated_at: z.number().int(),
+    updated_at: int(),
   })
   .strict();
 export type MediaTranscript = z.infer<typeof mediaTranscriptSchema>;
@@ -386,9 +386,9 @@ export const MAX_PRIVACY_TIER = 200;
 
 // ── Profile (used inside submissions & directory) ────────────────────────────
 export const attendeeProfileSchema = z.object({
-  about: z.string().max(MAX_ABOUT).default(""),
-  skills: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS).default([]),
-  looking_for: z.string().max(MAX_LOOKING_FOR).default(""),
+  about: text(MAX_ABOUT).default(""),
+  skills: z.array(text(MAX_SKILL)).max(MAX_SKILLS).default([]),
+  looking_for: text(MAX_LOOKING_FOR).default(""),
   // `httpsUrl`, not `z.string().url()`: zod's `.url()` accepts `javascript:`,
   // `data:` and `file:` (verified against the installed version). The render path
   // drops non-http(s) today, so this was never a live XSS — but the value is
@@ -402,19 +402,19 @@ export type AttendeeProfile = z.infer<typeof attendeeProfileSchema>;
 // event language, shown when the viewer reads the event language and the source
 // text was written in a different one. Never overwrites the user's originals.
 export const profileTranslationSchema = z.object({
-  lang: z.string().max(MAX_LANG), // target (event) language, ISO 639-1
-  about: z.string().max(MAX_ABOUT).optional(),
-  looking_for: z.string().max(MAX_LOOKING_FOR).optional(),
-  skills: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS).optional(),
+  lang: text(MAX_LANG), // target (event) language, ISO 639-1
+  about: text(MAX_ABOUT).optional(),
+  looking_for: text(MAX_LOOKING_FOR).optional(),
+  skills: z.array(text(MAX_SKILL)).max(MAX_SKILLS).optional(),
 });
 export type ProfileTranslation = z.infer<typeof profileTranslationSchema>;
 
 export const aiProfileSchema = z.object({
-  summary: z.string().max(MAX_ABOUT),
-  skills: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS),
-  interests: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS),
-  offers: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS),
-  seeks: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS),
+  summary: text(MAX_ABOUT),
+  skills: z.array(text(MAX_SKILL)).max(MAX_SKILLS),
+  interests: z.array(text(MAX_SKILL)).max(MAX_SKILLS),
+  offers: z.array(text(MAX_SKILL)).max(MAX_SKILLS),
+  seeks: z.array(text(MAX_SKILL)).max(MAX_SKILLS),
   // Present when the attendee's own profile language differs from the event's.
   translations: profileTranslationSchema.optional(),
 });
@@ -458,7 +458,7 @@ export const inviteListContentSchema = z.object({
     .array(
       z.object({
         h: hex32, // sha256(invite-pubkey) hex
-        label: z.string().max(MAX_INVITE_LABEL).optional(),
+        label: text(MAX_INVITE_LABEL).optional(),
         /**
          * How many DISTINCT attendees may redeem this code. Absent means 1 —
          * the original single-use behaviour, and the value an older coordinator
@@ -467,14 +467,14 @@ export const inviteListContentSchema = z.object({
          * old coordinator reading a new list admits the first scanner and sends
          * the rest to the manual queue. It under-admits; it never over-admits.
          */
-        uses: z.number().int().min(0).max(MAX_INVITE_USES).optional(),
+        uses: int().min(0).max(MAX_INVITE_USES).optional(),
         /**
          * Unix seconds after which the code stops auto-approving (it does not
          * disappear — later joins simply queue for the organizer). A shared code
          * is forwardable by anyone who scanned it, so for the door-QR case this
          * is the containment, not an optional extra.
          */
-        exp: z.number().int().positive().optional(),
+        exp: int().positive().optional(),
       }),
     )
     .max(MAX_INVITES),
@@ -514,8 +514,8 @@ export function invitePolicyOf(entry: { uses?: number; exp?: number; label?: str
 // ── 21600 Join Request rumor content ─────────────────────────────────────────
 export const joinRequestContentSchema = z.object({
   v: version,
-  name: z.string().max(MAX_NAME),
-  message: z.string().max(MAX_MESSAGE).default(""),
+  name: text(MAX_NAME),
+  message: text(MAX_MESSAGE).default(""),
   rsvp_public: z.boolean().default(false),
 });
 export type JoinRequestContent = z.infer<typeof joinRequestContentSchema>;
@@ -527,13 +527,13 @@ export const profileSubmissionContentSchema = z.object({
   // per (coordinate) in its own storage and bumps it on every edit. The coordinator
   // orders submissions by (rev, created_at, id) — sender timestamps are never the
   // primary ordering key — so an out-of-order older edit can never regress the profile.
-  rev: z.number().int().nonnegative(),
+  rev: int().nonnegative(),
   profile: attendeeProfileSchema,
   media: z.array(mediaDescriptorSchema).max(MAX_SUBMISSION_MEDIA).default([]),
   // A plain-text intro (spec F1): an alternative to an audio/video intro for
   // attendees who can't/won't record. Feeds the ai_profile like a transcript,
   // but has NO media blob. Bounded so it can't bloat the encrypted submission.
-  intro_text: z.string().max(MAX_INTRO_TEXT).optional(),
+  intro_text: text(MAX_INTRO_TEXT).optional(),
 });
 export type ProfileSubmissionContent = z.infer<
   typeof profileSubmissionContentSchema
@@ -558,11 +558,11 @@ export type AiProfileField = (typeof AI_PROFILE_FIELDS)[number];
  *  unbounded overrides were a storage-amplification bug (an approved attendee could
  *  push arbitrarily large text the coordinator stored and merged into every 31603). */
 export const aiProfileOverrideSchema = z.object({
-  summary: z.string().max(MAX_ABOUT).optional(),
-  skills: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS).optional(),
-  interests: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS).optional(),
-  offers: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS).optional(),
-  seeks: z.array(z.string().max(MAX_SKILL)).max(MAX_SKILLS).optional(),
+  summary: text(MAX_ABOUT).optional(),
+  skills: z.array(text(MAX_SKILL)).max(MAX_SKILLS).optional(),
+  interests: z.array(text(MAX_SKILL)).max(MAX_SKILLS).optional(),
+  offers: z.array(text(MAX_SKILL)).max(MAX_SKILLS).optional(),
+  seeks: z.array(text(MAX_SKILL)).max(MAX_SKILLS).optional(),
 });
 export type AiProfileOverride = z.infer<typeof aiProfileOverrideSchema>;
 
@@ -572,7 +572,7 @@ export const profileCorrectionContentSchema = z.object({
   // Application revision (NIP §3.3, required): same monotonic-per-(coordinate,kind)
   // rule and same total order as the 21601 profile submission — an out-of-order
   // older correction can never overwrite a newer one.
-  rev: z.number().int().nonnegative(),
+  rev: int().nonnegative(),
   // Replace named ai_profile fields with the attendee's own text/lists.
   overrides: aiProfileOverrideSchema.optional(),
   // true = publish the directory entry with NO ai_profile (self-authored fallback).
@@ -583,13 +583,13 @@ export const profileCorrectionContentSchema = z.object({
   // Optional "this is inaccurate" note to the organizer. Minimally carried — the
   // owner deferred a full report-to-organizer flow (audit U10), so it is just a
   // free-text string with no elaborate handling here.
-  report: z.string().max(MAX_INTRO_TEXT).optional(),
+  report: text(MAX_INTRO_TEXT).optional(),
 });
 export type ProfileCorrectionContent = z.infer<typeof profileCorrectionContentSchema>;
 
 // ── 21602 Key Grant rumor content ────────────────────────────────────────────
 export const eckVersionSchema = z.object({
-  id: z.number().int().positive(),
+  id: int().positive(),
   key: base64Bytes(32, "eck"), // 32 bytes b64
 });
 export type EckVersion = z.infer<typeof eckVersionSchema>;
@@ -609,7 +609,7 @@ export const keyGrantContentSchema = z.object({
    */
   parent: z
     .object({
-      a: z.string().max(MAX_URL),
+      a: text(MAX_URL),
       by: hex32,
       sig: z.string().regex(/^[0-9a-f]{128}$/, "expected 128-hex schnorr sig"),
     })
@@ -624,7 +624,7 @@ export const coordinatorGrantContentSchema = z.object({
   // Install generation (NIP §3.5, required): must match the newest 31600's gen for
   // a fresh install, and be strictly greater than the highest gen ever installed or
   // detached for the coordinate — a replayed historical grant can never re-install.
-  gen: z.number().int().positive(),
+  gen: int().positive(),
   inbox_nsec: secretKeyHex, // hex privkey of E_inbox
   eck: z.array(eckVersionSchema).max(MAX_ECK_VERSIONS),
   config_relays: z.array(z.string()).max(MAX_RELAYS),
@@ -674,12 +674,12 @@ export const adminCommandContentSchema = z.object({
   // the event (no args) with the same effects as a config-based detach.
   cmd: z.enum(["approve", "recompute", "reprocess", "revoke", "talk_publish", "talk_reject", "detach"]),
   args: z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .refine((o) => Object.keys(o).length <= MAX_ADMIN_ARGS, `at most ${MAX_ADMIN_ARGS} args`)
     .default({}),
   // Replay horizon (NIP §3.4, required): unix seconds after which the command is
   // void. The coordinator skips an expired command on live delivery AND on backfill.
-  expires: z.number().int(),
+  expires: int(),
 });
 export type AdminCommandContent = z.infer<typeof adminCommandContentSchema>;
 
@@ -720,17 +720,17 @@ function refineTalkMediaSource(
   const hasExternal = v.external_url !== undefined;
   if (hasMedia === hasExternal) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: "a talk needs exactly one of `media` (recorded/uploaded) or `external_url` (YouTube/mp4)",
     });
     return;
   }
   if (hasMedia && (v.media as { kind?: string }).kind !== "talk") {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["media"], message: "talk media must be kind:'talk'" });
+    ctx.addIssue({ code: "custom", path: ["media"], message: "talk media must be kind:'talk'" });
   }
   if (hasExternal && v.external_kind === undefined) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       path: ["external_kind"],
       message: "external_kind (youtube|video) is required when external_url is set",
     });
@@ -748,16 +748,16 @@ export const talkSubmissionContentSchema = z
   .object({
     v: version,
     a: z.string(), // coordinate
-    talk_d: z.string().min(1).max(64), // stable per-speaker talk id (edit = same id)
-    title: z.string().min(1).max(MAX_TALK_TITLE),
-    description: z.string().max(MAX_TALK_DESC).default(""),
+    talk_d: text(64).min(1), // stable per-speaker talk id (edit = same id)
+    title: text(MAX_TALK_TITLE).min(1),
+    description: text(MAX_TALK_DESC).default(""),
     speakers: z.array(hex32).max(MAX_TALK_SPEAKERS).default([]), // co-speakers; the submitter is implicit
     media: mediaDescriptorSchema.optional(),
     external_url: httpsUrl(2048).optional(),
     external_kind: talkExternalKindSchema.optional(),
     source_type: talkSourceTypeSchema.optional(),
     process_for_matching: z.boolean().default(false),
-    revision: z.number().int().nonnegative().default(0),
+    revision: int().nonnegative().default(0),
   })
   .strict()
   .superRefine(refineTalkMediaSource);
@@ -773,9 +773,9 @@ export const talkContentSchema = z
   .object({
     v: version,
     pubkey: hex32, // speaker (submitter)
-    talk_d: z.string().min(1).max(64),
-    title: z.string().min(1).max(MAX_TALK_TITLE),
-    description: z.string().max(MAX_TALK_DESC).default(""),
+    talk_d: text(64).min(1),
+    title: text(MAX_TALK_TITLE).min(1),
+    description: text(MAX_TALK_DESC).default(""),
     speakers: z.array(hex32).max(MAX_TALK_SPEAKERS).default([]),
     // Recording/upload → a Blossom `media` descriptor; external → `external_url`
     // (+ `external_kind`). Exactly one, as on the submission (§8/§15).
@@ -787,9 +787,9 @@ export const talkContentSchema = z
     // Absent for external talks and for talks the speaker didn't opt into matching.
     transcript: mediaTranscriptSchema.optional(),
     lang: z.string(),
-    revision: z.number().int().nonnegative(),
+    revision: int().nonnegative(),
     status: talkStatusSchema,
-    published_at: z.number().int(),
+    published_at: int(),
   })
   .superRefine(refineTalkMediaSource);
 export type TalkContent = z.infer<typeof talkContentSchema>;
@@ -853,13 +853,13 @@ export const myProfileContentSchema = z.object({
   a: z.string().nullable(), // null = the reuse-library entry
   profile: attendeeProfileSchema.optional(),
   media: z.array(mediaDescriptorSchema).max(MAX_MEDIA).default([]),
-  intro_texts: z.array(z.string().max(MAX_INTRO_TEXT)).max(MAX_LIBRARY_TEXTS).optional(),
+  intro_texts: z.array(text(MAX_INTRO_TEXT)).max(MAX_LIBRARY_TEXTS).optional(),
   // The per-(coordinate) profile-submission revision counter (NIP §3.3). The
   // per-event self-copy is the client's own durable store for per-event submission
   // state, so the `rev` last sent in a 21601 lives here and is bumped on every edit
   // (survives a device change, unlike a device-local counter). Absent on the
   // reuse-library entry and on pre-rev self-copies (treated as "no submission yet").
-  rev: z.number().int().nonnegative().optional(),
+  rev: int().nonnegative().optional(),
   // The same thing for 21608 ai_profile CORRECTIONS, which carry their own §3.3
   // `rev` and are ordered against the stored one by the coordinator. It was kept
   // only in device-local storage, so a second device started again from 0 and every
@@ -867,7 +867,7 @@ export const myProfileContentSchema = z.object({
   // the UI said "saved" (audit A-5). Same reasoning as `rev` above: this entry is
   // the client's own durable per-event store, and it is self-encrypted, so nothing
   // else on the wire reads it.
-  correction_rev: z.number().int().nonnegative().optional(),
+  correction_rev: int().nonnegative().optional(),
 });
 export type MyProfileContent = z.infer<typeof myProfileContentSchema>;
 
@@ -886,7 +886,7 @@ export const directoryEntryContentSchema = z
     // Display name from the join request: the roster must be able to show WHO
     // someone is even when their kind-0 is slow or unreachable on the event
     // relays (UX finding 2026-07-16). kind-0 stays the preferred source.
-    name: z.string().max(MAX_NAME).optional(),
+    name: text(MAX_NAME).optional(),
     profile: attendeeProfileSchema,
     media: z.array(mediaDescriptorSchema).max(MAX_MEDIA).default([]),
     ai_profile: aiProfileSchema.optional(), // appears when processing completes
@@ -898,8 +898,8 @@ export const directoryEntryContentSchema = z
     // live media, so a re-record (new `x`) can't surface a stale transcript.
     transcripts: z.array(mediaTranscriptSchema).max(MAX_TRANSCRIPTS).optional(),
     // Echoes the authored text intro (spec F1) for display when there's no blob.
-    intro_text: z.string().max(MAX_INTRO_TEXT).optional(),
-    updated_at: z.number().int(),
+    intro_text: text(MAX_INTRO_TEXT).optional(),
+    updated_at: int(),
   })
   .superRefine((val, ctx) => {
     if (!val.transcripts) return;
@@ -907,7 +907,7 @@ export const directoryEntryContentSchema = z
     val.transcripts.forEach((tr, i) => {
       if (!live.has(tr.x)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["transcripts", i, "x"],
           message: "transcript.x must reference a media descriptor in this entry",
         });
@@ -1007,11 +1007,11 @@ export const chatKeyAttestationContentSchema = z
     a: z.string(), // coordinate this attestation applies to
     op: z.enum(["add", "revoke", "link", "link_confirm"]),
     chat_pubkey: hex32, // the per-device chat key (MLS account identity for this device)
-    label: z.string().max(MAX_CHAT_KEY_LABEL).optional(), // required on add/link (see refine)
-    client_id: z.string().max(MAX_CHAT_KEY_CLIENT_ID).optional(), // stable 30443 slot id
+    label: text(MAX_CHAT_KEY_LABEL).optional(), // required on add/link (see refine)
+    client_id: text(MAX_CHAT_KEY_CLIENT_ID).optional(), // stable 30443 slot id
     proof: z.string().regex(/^[0-9a-f]{128}$/, "expected 128-hex schnorr sig").optional(),
     // The one-time code shown inside the external client (op:"link_confirm" only).
-    code: z.string().min(1).max(MAX_CHAT_LINK_CODE_INPUT).optional(),
+    code: text(MAX_CHAT_LINK_CODE_INPUT).min(1).optional(),
     // Why the device is attesting (op:"add" only, NIP §10.2). Absent = a client that
     // predates the field; the coordinator then infers it as before.
     intent: z.enum(CHAT_ATTESTATION_INTENTS).optional(),
@@ -1020,14 +1020,14 @@ export const chatKeyAttestationContentSchema = z
   .superRefine((val, ctx) => {
     if (val.code !== undefined && val.op !== "link_confirm") {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["code"],
         message: "code is only valid on op:'link_confirm'",
       });
     }
     if (val.intent !== undefined && val.op !== "add") {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["intent"],
         message: "intent is only valid on op:'add'",
       });
@@ -1038,16 +1038,16 @@ export const chatKeyAttestationContentSchema = z
       // Rejecting one here keeps the two mechanisms from being mixed up.
       if (val.proof !== undefined) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["proof"],
           message: `proof is not used on op:'${val.op}'`,
         });
       }
       if (val.op === "link" && val.label === undefined) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["label"], message: "label is required for op:'link'" });
+        ctx.addIssue({ code: "custom", path: ["label"], message: "label is required for op:'link'" });
       }
       if (val.op === "link_confirm" && val.code === undefined) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["code"], message: "code is required for op:'link_confirm'" });
+        ctx.addIssue({ code: "custom", path: ["code"], message: "code is required for op:'link_confirm'" });
       }
       return;
     }
@@ -1057,14 +1057,14 @@ export const chatKeyAttestationContentSchema = z
     // the roster/device UI always has a human name for the device.
     if (val.proof === undefined) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["proof"],
         message: "proof of possession is required for op:'add'",
       });
     }
     if (val.label === undefined) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["label"],
         message: "label is required for op:'add'",
       });
@@ -1089,8 +1089,8 @@ export type ChatKeyAttestationContent = z.infer<typeof chatKeyAttestationContent
 /** One attested per-device chat key on the roster (NIP §6.2). */
 export const rosterChatKeySchema = z.object({
   pubkey: hex32, // the per-device chat key
-  label: z.string().max(MAX_CHAT_KEY_LABEL).optional(),
-  added_at: z.number().int(),
+  label: text(MAX_CHAT_KEY_LABEL).optional(),
+  added_at: int(),
   // Linked from an external Marmot client via 21607 op:"link" (NIP §10.5), not a
   // Nostrautica device. Absent (never `false`) for ordinary devices.
   external: z.literal(true).optional(),
@@ -1100,16 +1100,16 @@ export type RosterChatKey = z.infer<typeof rosterChatKeySchema>;
 export const rosterContentSchema = z
   .object({
     v: rosterVersion,
-    eck_current: z.number().int().positive(),
+    eck_current: int().positive(),
     nostr_group_id: hex32.optional(), // Marmot MLS routing id of this event's group (§10.4)
     // Page count, on page 0 of a PAGINATED roster only (§6.2). Absent means the
     // roster is the whole thing — the shape every roster below the ceiling keeps.
-    pages: z.number().int().min(2).max(MAX_ROSTER_PAGES).optional(),
+    pages: int().min(2).max(MAX_ROSTER_PAGES).optional(),
     attendees: z
       .array(
         z.object({
           pubkey: hex32,
-          d: z.string().max(MAX_D), // entry's blinded d
+          d: text(MAX_D), // entry's blinded d
           role: z.enum(["attendee", "organizer"]),
           // Per-device chat keys attested to this account (NIP §6.2), ≤ 5 per attendee.
           chat_keys: z.array(rosterChatKeySchema).max(MAX_CHAT_KEYS_PER_ACCOUNT).optional(),
@@ -1123,7 +1123,7 @@ export const rosterContentSchema = z
     // member list. A roster that paginates says so in its version.
     if (val.pages !== undefined && val.v !== ROSTER_PAGED_VERSION) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["pages"],
         message: `a paginated roster must declare v:${ROSTER_PAGED_VERSION}, not v:${val.v}`,
       });
@@ -1137,16 +1137,16 @@ export const matchSchema = z.object({
   score: z.number(),
   similarity: z.number(),
   complementarity: z.number(),
-  reasoning: z.string().max(MAX_REASONING),
+  reasoning: text(MAX_REASONING),
   // Additive (NIP §6.2): ≤ 3 short conversation starters. A client without support
   // simply ignores the field; an oversized/overlong list is rejected at parse.
-  icebreakers: z.array(z.string().max(MAX_ICEBREAKER)).max(MAX_ICEBREAKERS).optional(),
+  icebreakers: z.array(text(MAX_ICEBREAKER)).max(MAX_ICEBREAKERS).optional(),
 });
 export type Match = z.infer<typeof matchSchema>;
 
 export const matchListContentSchema = z.object({
   v: version,
-  computed_at: z.number().int(),
+  computed_at: int(),
   matches: z.array(matchSchema).max(MAX_MATCHES),
 });
 export type MatchListContent = z.infer<typeof matchListContentSchema>;
@@ -1154,7 +1154,7 @@ export type MatchListContent = z.infer<typeof matchListContentSchema>;
 // ── 31606 Match Matrix content (ECK, opt-in) ─────────────────────────────────
 export const matchMatrixContentSchema = z.object({
   v: version,
-  computed_at: z.number().int(),
+  computed_at: int(),
   pairs: z
     .array(z.object({ a: hex32, b: hex32, score: z.number() }))
     .max(MAX_MATCH_PAIRS),
@@ -1167,16 +1167,16 @@ export type MatchMatrixContent = z.infer<typeof matchMatrixContentSchema>;
 // organizer attribution.
 export const membersPostContentSchema = z.object({
   v: version,
-  title: z.string().max(MAX_TITLE),
-  summary: z.string().max(MAX_MESSAGE).optional(),
+  title: text(MAX_TITLE),
+  summary: text(MAX_MESSAGE).optional(),
   // https-only, like every other URL field (C3 / APPR-1). A members post is rendered
   // as markdown with this as its header image, so a bare `z.string()` accepted
   // `javascript:` and `data:` here while the sibling `links`/media URLs on the very
   // same screen were scheme-checked at the boundary.
   image: httpsUrl(MAX_URL).optional(),
-  published_at: z.number().int(),
+  published_at: int(),
   author: hex32.optional(),
-  content: z.string().max(MAX_POST_BODY), // markdown
+  content: text(MAX_POST_BODY), // markdown
 });
 export type MembersPostContent = z.infer<typeof membersPostContentSchema>;
 
@@ -1191,7 +1191,7 @@ export const postsSectionSchema = z.object({
 });
 export const pinnedSectionSchema = z.object({
   type: z.literal("pinned"),
-  refs: z.array(z.string().max(MAX_URL)).max(MAX_PINNED_REFS), // naddr refs
+  refs: z.array(text(MAX_URL)).max(MAX_PINNED_REFS), // naddr refs
 });
 export const attendeesSectionSchema = z.object({
   type: z.literal("attendees"), // roster preview — renders only for members
@@ -1236,12 +1236,12 @@ export const MAX_FEED_TAG = 100; // chars per hashtag
  */
 export const externalFeedSchema = z.object({
   pubkey: hex32,
-  tags: z.array(z.string().max(MAX_FEED_TAG)).max(MAX_FEED_TAGS).optional(),
-  since: z.number().int().nonnegative().optional(),
-  until: z.number().int().nonnegative().optional(),
-  relays: z.array(z.string().max(MAX_URL)).max(MAX_RELAYS).optional(),
+  tags: z.array(text(MAX_FEED_TAG)).max(MAX_FEED_TAGS).optional(),
+  since: int().nonnegative().optional(),
+  until: int().nonnegative().optional(),
+  relays: z.array(text(MAX_URL)).max(MAX_RELAYS).optional(),
   /** Organizer's own name for the feed, shown as attribution. */
-  label: z.string().max(MAX_NAME).optional(),
+  label: text(MAX_NAME).optional(),
 });
 export type ExternalFeed = z.infer<typeof externalFeedSchema>;
 export const eventPageSectionSchema = z.discriminatedUnion("type", [
@@ -1252,15 +1252,15 @@ export const eventPageSectionSchema = z.discriminatedUnion("type", [
 export type EventPageSection = z.infer<typeof eventPageSectionSchema>;
 
 export const menuItemSchema = z.object({
-  label: z.string().max(MAX_NAME),
+  label: text(MAX_NAME),
   // Meant to be an https: URL or nostr:naddr…, but only length-checked, as the NIP
   // says: a bad scheme here must not void the whole page. Renderers link nothing
   // else (the app's resolveTarget drops every other scheme).
-  target: z.string().max(MAX_URL),
+  target: text(MAX_URL),
 });
 export type MenuItem = z.infer<typeof menuItemSchema>;
 
-const pos = z.number().int().nonnegative();
+const pos = int().nonnegative();
 
 export const eventPagePrivateSchema = z.object({
   v: version,
@@ -1296,8 +1296,8 @@ export type EventPageContent = z.infer<typeof eventPageContentSchema>;
 export const userSettingsSchema = z.object({
   v: version,
   theme: z.enum(["light", "dark", "system"]).default("system"),
-  language: z.string().max(MAX_LANG).default("en"),
-  relays: z.array(z.string().max(MAX_URL)).max(MAX_RELAYS).default([]),
+  language: text(MAX_LANG).default("en"),
+  relays: z.array(text(MAX_URL)).max(MAX_RELAYS).default([]),
 });
 export type UserSettings = z.infer<typeof userSettingsSchema>;
 
@@ -1310,7 +1310,7 @@ export type UserSettings = z.infer<typeof userSettingsSchema>;
  */
 export const MAX_SETTINGS_TOMBSTONES = 200;
 const settingsStamps = z
-  .record(hex32, z.number().int().nonnegative())
+  .record(hex32, int().nonnegative())
   .refine((r) => Object.keys(r).length <= MAX_ROSTER + MAX_SETTINGS_TOMBSTONES, {
     message: "too many settings stamps",
   });
@@ -1331,7 +1331,7 @@ export const perEventSettingsSchema = z.object({
   // unbounded record is a DoS vector and can push the payload past the NIP-44
   // ceiling.
   notes: z
-    .record(z.string().max(MAX_NOTE))
+    .record(z.string(), text(MAX_NOTE))
     .refine((r) => Object.keys(r).length <= MAX_NOTES, {
       message: `too many notes (max ${MAX_NOTES})`,
     })
@@ -1343,7 +1343,7 @@ export const perEventSettingsSchema = z.object({
   // them, which a newer reader treats as a whole-document write at that event's
   // created_at. `base` (ms) is the stamp of every entry the clock does not name.
   clock: settingsClockSchema.optional(),
-  base: z.number().int().nonnegative().optional(),
+  base: int().nonnegative().optional(),
 });
 export type PerEventSettings = z.infer<typeof perEventSettingsSchema>;
 
@@ -1361,7 +1361,7 @@ export const MAX_DM_READ_THREADS = 200;
 
 /** A read position: the rumor's `created_at` plus its id, which breaks ties. */
 export const dmReadPositionSchema = z.object({
-  at: z.number().int().nonnegative(),
+  at: int().nonnegative(),
   id: hex32,
 });
 export type DmReadPosition = z.infer<typeof dmReadPositionSchema>;
@@ -1389,7 +1389,7 @@ export const eventKeysBackupSchema = z.object({
   // Last coordinator install generation the organizer used (NIP §3.5). Absent = 0
   // (never attached, or a backup written before generations); a re-attach reads it
   // back and uses lastGen + 1, so generations strictly increase across devices.
-  coordinator_gen: z.number().int().nonnegative().optional(),
+  coordinator_gen: int().nonnegative().optional(),
   // ECK versions minted by a rotation whose publishes were not yet confirmed when
   // this backup was written (audit DS41-002): custody, but not current. Recovery
   // restores them as staged and a client promotes one once it finds the 31604
@@ -1420,11 +1420,11 @@ export type EventKeysBackup = z.infer<typeof eventKeysBackupSchema>;
  */
 export const coordinatorBillingSchema = z.object({
   state: z.enum(["ok", "payment_required", "grace"]),
-  reason: z.string().max(500).optional(), // human message ("exceeds 20-user free tier")
+  reason: text(500).optional(), // human message ("exceeds 20-user free tier")
   checkout_url: httpsUrl(2048).optional(),
   due: z.number().nonnegative().optional(), // amount, optional (may be negotiated)
-  currency: z.string().max(16).optional(),
-  grace_until: z.number().int().optional(), // unix; matching continues until then
+  currency: text(16).optional(),
+  grace_until: int().optional(), // unix; matching continues until then
 });
 export type CoordinatorBilling = z.infer<typeof coordinatorBillingSchema>;
 
@@ -1438,11 +1438,11 @@ export const coordinatorStatusContentSchema = z.object({
   pubkey: hex32.optional(), // affected attendee, when the job is attendee-scoped
   stage: z.string().optional(), // job type (e.g. "process_attendee")
   state: z.enum(["poison", "cleared"]).optional(),
-  attempts: z.number().int().nonnegative().optional(),
+  attempts: int().nonnegative().optional(),
   error_category: z.string().optional(), // sanitized category, no prompts/attendee text
   retryable: z.boolean().optional(),
   billing: coordinatorBillingSchema.optional(),
-  at: z.number().int(),
+  at: int(),
 });
 export type CoordinatorStatusContent = z.infer<typeof coordinatorStatusContentSchema>;
 
@@ -1461,22 +1461,22 @@ export const RECOMPUTE_SUGGESTED = "recompute_suggested";
 export const coordinatorPricingSchema = z.object({
   // How billing works — NOT necessarily the amount (may be negotiated off-band).
   model: z.enum(["free", "per_user", "per_event", "negotiated", "external"]),
-  free_up_to_users: z.number().int().nonnegative().optional(),
-  summary: z.string().max(280).optional(), // one-line human pricing summary
+  free_up_to_users: int().nonnegative().optional(),
+  summary: text(280).optional(), // one-line human pricing summary
   checkout_url: httpsUrl(2048).optional(),
-  currency: z.string().max(16).optional(),
+  currency: text(16).optional(),
 });
 export type CoordinatorPricing = z.infer<typeof coordinatorPricingSchema>;
 
 export const coordinatorAnnounceSchema = z.object({
   v: version,
-  name: z.string().min(1).max(120),
-  about: z.string().max(2000).optional(),
+  name: text(120).min(1),
+  about: text(2000).optional(),
   // https-only, matching `checkout_url`/`terms_url` on this same announcement: the
   // discovery UI renders it as the coordinator's avatar next to those links, and a
   // 31611 is read from ANY relay before its author is trusted for anything.
   picture: httpsUrl(2048).optional(),
-  operator: z.string().max(200).optional(),
+  operator: text(200).optional(),
   relays: z.array(z.string()).max(MAX_RELAYS).default([]),
   features: z
     .object({
@@ -1484,12 +1484,14 @@ export const coordinatorAnnounceSchema = z.object({
       talks: z.boolean().default(false),
       chat: z.array(z.string()).max(MAX_RELAYS).default([]),
     })
-    .default({}),
+    // `prefault`, not `default`: zod 4's `.default({})` returns `{}` as it is,
+    // without the three inner defaults.
+    .prefault({}),
   // Per-role privacy disclosure (role → tier string, e.g. "private"/"non-private").
   // Bounded (audit SB-12): the one record in a public kind, read before its author is
   // trusted. A real coordinator lists a handful of model roles with one-word tiers.
   privacy: z
-    .record(z.string().max(MAX_PRIVACY_ROLE), z.string().max(MAX_PRIVACY_TIER))
+    .record(text(MAX_PRIVACY_ROLE), text(MAX_PRIVACY_TIER))
     .refine((r) => Object.keys(r).length <= MAX_PRIVACY_ROLES, {
       message: `too many privacy roles (max ${MAX_PRIVACY_ROLES})`,
     })

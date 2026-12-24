@@ -117,6 +117,16 @@ test("checkLandingAssets: a reference to a file that does not exist IS reported"
   assert.deepEqual(checkLandingAssets(root), ["assets/screenshots/11-matches-light.png"]);
 });
 
+test("checkLandingAssets: an English screenshot needs its sibling in every other language", () => {
+  // app.js swaps the folder, so a missing language is a broken picture for it alone.
+  const root = landingFixture('<img src="assets/screenshots/en/hero.webp">');
+  for (const lang of ["en", "sk", "cs", "de"]) {
+    mkdirSync(join(root, "web", "assets", "screenshots", lang));
+    writeFileSync(join(root, "web", "assets", "screenshots", lang, "hero.webp"), "x");
+  }
+  assert.deepEqual(checkLandingAssets(root), ["assets/screenshots/es/hero.webp"]);
+});
+
 test("checkLandingAssets: data-i18n-href keys are not file references", () => {
   // `(?:src|href)=` matches the `-href` tail of `data-i18n-href` without a
   // lookbehind, which reported every i18n key on the page as a missing file.

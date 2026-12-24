@@ -592,11 +592,14 @@ export function build(outDir) {
 }
 
 
+/** Languages, besides English, that every landing screenshot must exist in. */
+const LANDING_SHOT_LANGS = ["sk", "cs", "de", "es"];
+
 /**
  * Every local asset `web/index.html` embeds must exist on disk.
  *
  * The landing page is hand-written and its images are produced by a different
- * tool (`e2e/screenshot-refresh.mjs`), so nothing connected the two: when the
+ * tool (`e2e/landing-shots.mjs`), so nothing connected the two: when the
  * People/Matches merge renamed the `11-matches` stem to `11-people-matches`,
  * index.html kept pointing at the old name and the site's HERO image — the one
  * carrying `fetchpriority="high"` — was a 404 in production until 2026-09-14.
@@ -756,7 +759,12 @@ export function checkLandingAssets(root) {
       // protocol-relative links, data URIs, and root-relative app/docs routes the
       // static server resolves outside web/.
       if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\/)/i.test(ref)) continue;
-      refs.add(ref.split("?")[0].split("#")[0]);
+      const path = ref.split("?")[0].split("#")[0];
+      refs.add(path);
+      // app.js swaps the language folder of a screenshot, so all of them must exist.
+      if (path.startsWith("assets/screenshots/en/")) {
+        for (const lang of LANDING_SHOT_LANGS) refs.add(path.replace("/en/", `/${lang}/`));
+      }
     }
   }
   const missing = [];
